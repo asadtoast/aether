@@ -204,7 +204,7 @@ class GroupDuplicateViewModel(
                             FileRelationship(
                                 hash_a = currentHashes[i],
                                 hash_b = currentHashes[j],
-                                relationship = 2 // 2 = alternates
+                                relationship = 3 // 3 = alternates
                             )
                         )
                     }

@@ -32,11 +32,12 @@ class HydrusPagingSource(
         val chunkIds = fileIds.subList(startPosition, endPosition)
 
         return try {
+            val tagDomain = hydrusRepository.getTagDomain()
             val response = hydrusRepository.getFileMetadata(chunkIds)
 
             val metadataList = response.getOrThrow().metadata.map { detail ->
-                val extractedTags = detail.tags?.values
-                    ?.find { it.name == "my tags" }
+                val extractedTags = (detail.tags?.values?.find { it.name == tagDomain }
+                    ?: detail.tags?.values?.firstOrNull())
                     ?.display_tags?.get("0") ?: emptyList()
 
                 FileMetadata(

@@ -42,7 +42,22 @@ class BackupWorker(appContext: Context, workerParams: WorkerParameters) : Corout
             val requestBody = backupManager.createBackupZip() ?: return@withContext Result.success()
 
             val uploadResponse = api.addFile(apiKey, backupDestinationDomain, requestBody)
-            api.restoreFile(apiKey, HydrusApiService.FileActionRequest(hash = uploadResponse.hash, file_service_names = listOf(backupDestinationDomain)))
+            if (backupDestinationDomain.isNotBlank() && uploadResponse.hash.isNotBlank()) {
+                try {
+                    api.migrateFile(
+                        apiKey,
+                        HydrusApiService.FileActionRequest(
+                            hash = uploadResponse.hash,
+                            file_service_name = backupDestinationDomain
+                        )
+                    )
+                } catch (_: Exception) {
+                }
+            }
+            try {
+                api.restoreFile(apiKey, HydrusApiService.FileActionRequest(hash = uploadResponse.hash, file_service_names = listOf(backupDestinationDomain)))
+            } catch (_: Exception) {
+            }
 
             val tagRequest = AddTagsRequest(
                 hash = uploadResponse.hash,

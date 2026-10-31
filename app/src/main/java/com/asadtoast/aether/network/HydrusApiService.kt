@@ -68,7 +68,14 @@ interface HydrusApiService {
     data class FileActionRequest(
         val file_id: Long? = null,
         val hash: String? = null,
+        val file_service_name: String? = null,
         val file_service_names: List<String>? = null
+    )
+
+    @POST("add_files/migrate_files")
+    suspend fun migrateFile(
+        @Header("Hydrus-Client-API-Access-Key") apiKey: String,
+        @Body request: FileActionRequest
     )
 
     @POST("add_files/archive_files")

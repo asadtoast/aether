@@ -408,7 +408,9 @@ class AetherViewModel(
                         val metadataItem = response.metadata[0]
                         _currentMimeType.value = metadataItem.mime
 
-                        val tagsList = metadataItem.tags?.values?.find { it.name == tagDomain }?.display_tags?.get("0") ?: emptyList()
+                        val tagsList = (metadataItem.tags?.values?.find { it.name == tagDomain }
+                            ?: metadataItem.tags?.values?.firstOrNull())
+                            ?.display_tags?.get("0") ?: emptyList()
                         _currentImageTags.value = tagsList.joinToString(", ")
                     } else {
                         _currentImageTags.value = ""
@@ -968,7 +970,9 @@ class AetherViewModel(
             val metadataList = result.getOrNull()?.metadata ?: return emptyList()
 
             metadataList.filter { it.is_trashed != true }.map { metadata ->
-                val tagsList = metadata.tags?.values?.find { it.name == tagDomain }?.display_tags?.get("0") ?: emptyList()
+                val tagsList = (metadata.tags?.values?.find { it.name == tagDomain }
+                    ?: metadata.tags?.values?.firstOrNull())
+                    ?.display_tags?.get("0") ?: emptyList()
                 FileMetadata(
                     id = metadata.file_id,
                     hash = metadata.hash,

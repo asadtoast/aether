@@ -139,12 +139,11 @@ class DuplicateViewModel(
         }
     }
 
-    private suspend fun com.asadtoast.aether.data.HydrusFileMetadata.toFileMetadata(tagServiceKey: String): FileMetadata {
-        val extractedTags = if (tagServiceKey.isNotEmpty() && this.tags?.containsKey(tagServiceKey) == true) {
-            this.tags[tagServiceKey]?.display_tags?.values?.flatten() ?: emptyList()
-        } else {
-            this.tags?.values?.flatMap { it.display_tags?.values?.flatten() ?: emptyList() } ?: emptyList()
-        }.distinct()
+    private suspend fun com.asadtoast.aether.data.HydrusFileMetadata.toFileMetadata(tagDomainName: String): FileMetadata {
+        val domainName = tagDomainName.ifBlank { "my tags" }
+        val extractedTags = (this.tags?.values?.find { it.name == domainName }
+            ?: this.tags?.values?.firstOrNull())
+            ?.display_tags?.values?.flatten()?.distinct() ?: emptyList()
 
         val calculatedFramerate = if (this.num_frames != null && this.duration != null && this.duration > 0) {
             this.num_frames.toDouble() / (this.duration / 1000.0)

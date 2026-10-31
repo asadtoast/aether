@@ -31,6 +31,10 @@ class HydrusRepository(private val settingsManager: SettingsManager) {
         return settingsManager.apiKeyFlow.first()
     }
 
+    suspend fun getTagDomain(): String {
+        return settingsManager.tagDomainFlow.first().ifBlank { "my tags" }
+    }
+
     suspend fun getFileUrl(fileId: Long, isThumbnail: Boolean = false): String {
         val ip = settingsManager.serverIpFlow.first()
         val port = settingsManager.serverPortFlow.first()
@@ -83,7 +87,22 @@ class HydrusRepository(private val settingsManager: SettingsManager) {
 
     suspend fun addFile(file: RequestBody, fileDomainOverride: String? = null) = safeApiCall {
         val fileServiceName = fileDomainOverride ?: settingsManager.fileDomainFlow.first()
-        getApi().addFile(getApiKey(), fileServiceName, file)
+        val api = getApi()
+        val apiKey = getApiKey()
+        val response = api.addFile(apiKey, fileServiceName, file)
+        if (fileServiceName.isNotBlank() && response.hash.isNotBlank()) {
+            try {
+                api.migrateFile(
+                    apiKey,
+                    HydrusApiService.FileActionRequest(
+                        hash = response.hash,
+                        file_service_name = fileServiceName
+                    )
+                )
+            } catch (_: Exception) {
+            }
+        }
+        response
     }
 
     suspend fun addTags(request: AddTagsRequest) = safeApiCall {

@@ -100,14 +100,30 @@ fun SettingsScreen(
     var fetchedTags by remember { mutableStateOf<List<String>>(emptyList()) }
     var fetchedBackups by remember { mutableStateOf<List<String>>(emptyList()) }
 
+    fun applyFetchedDomains(domains: Map<String, List<String>>) {
+        val files = domains["files"] ?: emptyList()
+        val tags = domains["tags"] ?: emptyList()
+        val backups = domains["backups"] ?: emptyList()
+
+        fetchedFiles = files
+        fetchedTags = tags
+        fetchedBackups = backups
+
+        if (files.isNotEmpty() && fileDomainInput !in files) {
+            fileDomainInput = files.first()
+        }
+        if (tags.isNotEmpty() && tagDomainInput !in tags) {
+            tagDomainInput = tags.first()
+        }
+        if (backups.isNotEmpty() && backupDomainInput !in backups) {
+            backupDomainInput = backups.first()
+        }
+    }
+
     LaunchedEffect(Unit) {
         try {
-            val domains = onFetchDomains()
-            fetchedFiles = domains["files"] ?: emptyList()
-            fetchedTags = domains["tags"] ?: emptyList()
-            fetchedBackups = domains["backups"] ?: emptyList()
+            applyFetchedDomains(onFetchDomains())
         } catch (e: Exception) {
-            // Ignore on init
         }
     }
 
@@ -216,10 +232,7 @@ fun SettingsScreen(
                         val success = onTestConnection(ipInput, portInput, apiKeyInput)
                         if (success) {
                             try {
-                                val domains = onFetchDomains()
-                                fetchedFiles = domains["files"] ?: emptyList()
-                                fetchedTags = domains["tags"] ?: emptyList()
-                                fetchedBackups = domains["backups"] ?: emptyList()
+                                applyFetchedDomains(onFetchDomains())
                             } catch (_: Exception) {}
                         }
                         animJob.cancel()
@@ -265,8 +278,8 @@ fun SettingsScreen(
         )
         Spacer(modifier = Modifier.height(24.dp))
 
-        val fileDomainOptions = remember(fetchedFiles) {
-            (listOf("my files") + fetchedFiles).distinct()
+        val fileDomainOptions = remember(fetchedFiles, fileDomainInput) {
+            fetchedFiles.ifEmpty { listOf(fileDomainInput.ifEmpty { "my files" }) }
         }
         DomainDropdown(
             label = "File Domain",
@@ -279,8 +292,8 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        val tagDomainOptions = remember(fetchedTags) {
-            (listOf("my tags") + fetchedTags).distinct()
+        val tagDomainOptions = remember(fetchedTags, tagDomainInput) {
+            fetchedTags.ifEmpty { listOf(tagDomainInput.ifEmpty { "my tags" }) }
         }
         DomainDropdown(
             label = "Tag Domain",
@@ -293,8 +306,8 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        val backupDomainOptions = remember(fetchedBackups) {
-            (listOf("my files") + fetchedBackups).distinct()
+        val backupDomainOptions = remember(fetchedBackups, backupDomainInput) {
+            fetchedBackups.ifEmpty { listOf(backupDomainInput.ifEmpty { "my files" }) }
         }
 
         DomainDropdown(
@@ -305,6 +318,7 @@ fun SettingsScreen(
             imeAction = ImeAction.Done,
             readOnly = true
         )
+
         Spacer(modifier = Modifier.height(32.dp))
 
         Row(
