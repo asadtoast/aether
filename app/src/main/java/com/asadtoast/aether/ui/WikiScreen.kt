@@ -466,18 +466,29 @@ fun WikiScreen(
     }
 
     // category states
-    val namespacesOrder = listOf("creator", "artist", "series", "copyright", "character", "general","system" , "meta")
+    val namespacesOrder = listOf("creator", "artist", "series", "copyright", "sequences", "character", "general", "pages", "system", "meta")
 
     val visibleCategories by wikiViewModel.visibleCategories.collectAsState()
+    val sequenceNamespaces by wikiViewModel.sequenceNamespaces.collectAsState()
+    val pageNamespace by wikiViewModel.pageNamespace.collectAsState()
     var showFilterMenu by remember { mutableStateOf(false) }
 
     // filtering
-    val groupedAndFilteredTags = remember(filteredEntries, visibleCategories, mutedTags, showMutedTags) {
+    val groupedAndFilteredTags = remember(filteredEntries, visibleCategories, mutedTags, showMutedTags, sequenceNamespaces, pageNamespace) {
+        val cleanPageNs = pageNamespace.trim().removeSuffix(":").lowercase().ifEmpty { "page" }
+        val cleanSeqNs = sequenceNamespaces.map { it.trim().removeSuffix(":").lowercase() }.toSet() +
+                setOf("comic", "manga", "doujinshi", "pool", "set")
+
         filteredEntries
             .filter { entry -> showMutedTags || !mutedTags.contains(entry.tagName) }
             .groupBy { entry ->
                 val ns = if (entry.tagName.contains(":")) entry.tagName.substringBefore(":").lowercase() else "general"
-                if (ns in namespacesOrder) ns else "general"
+                when {
+                    ns == cleanPageNs || ns == "page" -> "pages"
+                    ns in cleanSeqNs -> "sequences"
+                    ns in namespacesOrder -> ns
+                    else -> "general"
+                }
             }
             .filterKeys { it in visibleCategories }
             .toSortedMap(compareBy { namespacesOrder.indexOf(it).let { i -> if (i == -1) 99 else i } })

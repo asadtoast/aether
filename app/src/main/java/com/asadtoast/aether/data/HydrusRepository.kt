@@ -87,7 +87,7 @@ class HydrusRepository(private val settingsManager: SettingsManager) {
     }
 
     suspend fun addTags(request: AddTagsRequest) = safeApiCall {
-        val tagDomain = settingsManager.tagDomainFlow.first()
+        val tagDomain = settingsManager.tagDomainFlow.first().ifBlank { "my tags" }
 
         val updatedTags = request.service_names_to_tags?.let {
             mapOf(tagDomain to it.values.flatten())
@@ -156,6 +156,8 @@ class HydrusRepository(private val settingsManager: SettingsManager) {
     suspend fun restoreFile(fileId: Long? = null, hash: String? = null, fileDomainOverride: String? = null) =
         performFileAction(fileId, hash, fileDomainOverride) { api, req -> api.restoreFile(getApiKey(), req) }
 
+    suspend fun clearFileDeletionRecord(fileId: Long? = null, hash: String? = null, fileDomainOverride: String? = null) =
+        performFileAction(fileId, hash, fileDomainOverride) { api, req -> api.clearFileDeletionRecord(getApiKey(), req) }
     suspend fun archiveFile(fileId: Long? = null, hash: String? = null, fileDomainOverride: String? = null) =
         performFileAction(fileId, hash, fileDomainOverride) { api, req -> api.archiveFile(getApiKey(), req) }
 

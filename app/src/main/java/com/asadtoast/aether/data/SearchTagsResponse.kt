@@ -11,4 +11,14 @@ data class SearchTagsResponse(
 data class TagSuggestion(
     val value: String,
     val count: Float
-)
+) {
+    val actualTag: String
+        get() = when {
+            value.contains("➔") -> value.substringAfterLast("➔").trim()
+            value.contains("->") -> value.substringAfterLast("->").trim()
+            else -> value
+        }
+
+    val displayCount: Int
+        get() = count.toInt()
+}

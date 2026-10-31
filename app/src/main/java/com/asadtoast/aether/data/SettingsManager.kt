@@ -34,7 +34,10 @@ class SettingsManager(private val context: Context) {
         val FILE_DOMAIN_KEY = stringPreferencesKey("file_domain")
         val TAG_DOMAIN_KEY = stringPreferencesKey("tag_domain")
         val BACKUP_DESTINATION_DOMAIN_KEY = stringPreferencesKey("backup_destination_domain")
-        val DEFAULT_CATEGORIES = setOf("creator", "artist", "series", "copyright", "character", "general", "system", "meta")
+        val DEFAULT_CATEGORIES = setOf("creator", "artist", "series", "copyright", "sequences", "character", "general", "system", "meta")
+        val SEQUENCE_NAMESPACES_KEY = stringSetPreferencesKey("sequence_namespaces")
+        val PAGE_NAMESPACE_KEY = stringPreferencesKey("page_namespace")
+        val DEFAULT_SEQUENCE_NAMESPACES = setOf("comic", "manga", "doujinshi", "pool", "set")
     }
 
     suspend fun saveSettings(apiKey: String, serverIp: String, port: String) {
@@ -83,6 +86,12 @@ class SettingsManager(private val context: Context) {
     suspend fun saveBackupDestinationDomain(domain: String) {
         context.dataStore.edit { it[BACKUP_DESTINATION_DOMAIN_KEY] = domain }
     }
+    suspend fun saveSequenceNamespaces(namespaces: Set<String>) {
+        context.dataStore.edit { it[SEQUENCE_NAMESPACES_KEY] = namespaces }
+    }
+    suspend fun savePageNamespace(namespace: String) {
+        context.dataStore.edit { it[PAGE_NAMESPACE_KEY] = namespace }
+    }
 
     val apiKeyFlow: Flow<String> = context.dataStore.data.map { it[API_KEY] ?: "" }
     val serverIpFlow: Flow<String> = context.dataStore.data.map { it[SERVER_IP] ?: "127.0.0.1" }
@@ -115,4 +124,6 @@ class SettingsManager(private val context: Context) {
     val fileDomainFlow: Flow<String> = context.dataStore.data.map { it[FILE_DOMAIN_KEY] ?: "my files" }
     val tagDomainFlow: Flow<String> = context.dataStore.data.map { it[TAG_DOMAIN_KEY] ?: "my tags" }
     val backupDestinationDomainFlow: Flow<String> = context.dataStore.data.map { it[BACKUP_DESTINATION_DOMAIN_KEY] ?: "my files" }
+    val sequenceNamespacesFlow: Flow<Set<String>> = context.dataStore.data.map { it[SEQUENCE_NAMESPACES_KEY] ?: DEFAULT_SEQUENCE_NAMESPACES }
+    val pageNamespaceFlow: Flow<String> = context.dataStore.data.map { it[PAGE_NAMESPACE_KEY] ?: "page" }
 }

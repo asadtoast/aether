@@ -31,8 +31,6 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -57,7 +55,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import androidx.paging.LoadState
@@ -187,20 +184,16 @@ fun GalleryScreen(
     }
 
     if (showTagDialog) {
-        val settingsManager = remember { com.asadtoast.aether.data.SettingsManager(context) }
-        val isPrivacyKeyboardEnabled by settingsManager.privacyKeyboardFlow.collectAsState(initial = false)
+        val isPrivacyKeyboardEnabled by viewModel.isPrivacyKeyboard.collectAsState()
 
         var dialogTagSuggestions by remember { mutableStateOf(tagSuggestions) }
 
-        LaunchedEffect(autocompleteQuery) {
-            autocompleteQuery?.let { query ->
-                if (query.isNotEmpty()) {
-                    kotlinx.coroutines.delay(300.milliseconds) // debounce
-                    dialogTagSuggestions = viewModel.fetchTagSuggestions(query)
-                } else {
-                    dialogTagSuggestions = emptyList()
-                }
-            } ?: run {
+        LaunchedEffect(tagsInputState.text, tagsInputState.selection) {
+            val query = com.asadtoast.aether.ui.theme.extractActiveTagQuery(tagsInputState, allowNegativePrefix = false)
+            if (query.isNotEmpty()) {
+                kotlinx.coroutines.delay(300.milliseconds) // debounce
+                dialogTagSuggestions = viewModel.fetchTagSuggestions(query)
+            } else {
                 dialogTagSuggestions = emptyList()
             }
         }
@@ -220,24 +213,11 @@ fun GalleryScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
-                    Box {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = tagsInputState,
                             onValueChange = { newValue ->
                                 tagsInputState = newValue
-                                val text = newValue.text
-                                val cursor = newValue.selection.start
-                                val textBeforeCursor = text.substring(0, cursor)
-                                val lastComma = textBeforeCursor.lastIndexOf(',')
-                                val currentTerm = if (lastComma == -1) textBeforeCursor else textBeforeCursor.substring(lastComma + 1)
-                                val trimmedTerm = currentTerm.trimStart()
-
-                                if (trimmedTerm.isNotEmpty()) {
-                                    autocompleteQuery = trimmedTerm
-                                    cursorPosition = cursor
-                                } else {
-                                    autocompleteQuery = null
-                                }
                             },
                             label = { Text("Tags (comma separated)") },
                             placeholder = { Text("e.g. tag1, tag2") },
@@ -254,38 +234,20 @@ fun GalleryScreen(
                             }
                         )
 
-                        DropdownMenu(
-                            expanded = autocompleteQuery != null && dialogTagSuggestions.isNotEmpty(),
-                            onDismissRequest = { autocompleteQuery = null },
-                            modifier = Modifier
-                                .fillMaxWidth(0.8f)
-                                .heightIn(max = 250.dp),
-                            properties = PopupProperties(focusable = false)
-                        ) {
-                            dialogTagSuggestions.forEach { suggestion ->
-                                DropdownMenuItem(
-                                    text = { Text("${suggestion.value} (${suggestion.count.toInt()})") },
-                                    onClick = {
-                                        val currentText = tagsInputState.text
-                                        val cursor = tagsInputState.selection.start
-                                        val textBeforeCursor = currentText.substring(0, cursor)
-                                        val textAfterCursor = currentText.substring(cursor)
-
-                                        val lastCommaIndex = textBeforeCursor.lastIndexOf(',')
-                                        val prefix = if (lastCommaIndex == -1) "" else textBeforeCursor.substring(0, lastCommaIndex + 1) + " "
-
-                                        val newInsertion = "$prefix${suggestion.value}, "
-                                        val newText = newInsertion + textAfterCursor
-
-                                        tagsInputState = androidx.compose.ui.text.input.TextFieldValue(
-                                            text = newText,
-                                            selection = androidx.compose.ui.text.TextRange(newInsertion.length)
-                                        )
-                                        autocompleteQuery = null
-                                    }
+                        com.asadtoast.aether.ui.theme.TagSuggestionsDropdown(
+                            expanded = dialogTagSuggestions.isNotEmpty(),
+                            suggestions = dialogTagSuggestions,
+                            onDismissRequest = { dialogTagSuggestions = emptyList() },
+                            maxHeight = 250.dp,
+                            onSuggestionSelected = { suggestion ->
+                                tagsInputState = com.asadtoast.aether.ui.theme.applyTagSuggestion(
+                                    currentValue = tagsInputState,
+                                    suggestion = suggestion,
+                                    preserveNegativePrefix = false
                                 )
+                                dialogTagSuggestions = emptyList()
                             }
-                        }
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -341,7 +303,7 @@ fun GalleryScreen(
                     autocompleteQuery = null
                     dialogTagSuggestions = emptyList()
                 }) {
-                    Text("Cancel")
+                    Text("Cancel", color = Color.Red)
                 }
             }
         )
@@ -597,7 +559,7 @@ fun GalleryScreen(
                     TextButton(
                         onClick = { viewModel.cancelBatchOperation() }
                     ) {
-                        Text("Cancel", color = MaterialTheme.colorScheme.error)
+                        Text("Cancel", color = Color.Red)
                     }
                 }
             }

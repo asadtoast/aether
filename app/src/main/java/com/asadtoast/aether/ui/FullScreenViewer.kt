@@ -90,9 +90,8 @@ fun FullScreenViewer(
     val uiState by viewModel.uiState.collectAsState()
     val currentAlternates by viewModel.currentAlternates.collectAsState()
     val alternateFile by viewModel.viewingAlternate.collectAsState()
-    val context = LocalContext.current
-    val settingsManager = remember { com.asadtoast.aether.data.SettingsManager(context) }
-    val apiKey by settingsManager.apiKeyFlow.collectAsState(initial = "")
+    val isPrivacyKeyboard by viewModel.isPrivacyKeyboard.collectAsState()
+    val apiKey by viewModel.apiKey.collectAsState()
 
     // edit mode for tag panel
     val focusManager = LocalFocusManager.current
@@ -395,39 +394,117 @@ fun FullScreenViewer(
                                 ) {
                                     // alternates carousel
                                     if (currentAlternates.isNotEmpty()) {
-                                        Text("Alternates (${currentAlternates.size})", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                                        val altListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                                        val selectedAltIndex = remember(currentAlternates, pageFile.id, pageFile.hash) {
+                                            currentAlternates.indexOfFirst {
+                                                it.id == pageFile.id || (it.hash != null && it.hash == pageFile.hash)
+                                            }
+                                        }
+
+                                        LaunchedEffect(selectedAltIndex, currentAlternates.size) {
+                                            if (selectedAltIndex >= 0) {
+                                                // Center the active item in the carousel so previous pages are on the left and next pages are on the right
+                                                val targetIndex = (selectedAltIndex - 1).coerceAtLeast(0)
+                                                val offset = if (selectedAltIndex > 0) -60 else 0
+                                                altListState.animateScrollToItem(targetIndex, offset)
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Alternates / Sequence (${currentAlternates.size})",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            if (selectedAltIndex >= 0) {
+                                                Text(
+                                                    text = "${selectedAltIndex + 1} / ${currentAlternates.size}",
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
                                         Spacer(modifier = Modifier.height(8.dp))
                                         androidx.compose.foundation.lazy.LazyRow(
+                                            state = altListState,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            items(currentAlternates) { altHash ->
-                                                val isSelected = altHash == pageFile.hash
+                                            items(
+                                                count = currentAlternates.size,
+                                                key = { idx -> currentAlternates[idx].id }
+                                            ) { idx ->
+                                                val altItem = currentAlternates[idx]
+                                                val isSelected = altItem.id == pageFile.id || (altItem.hash != null && altItem.hash == pageFile.hash)
                                                 Box(
                                                     modifier = Modifier
                                                         .size(96.dp)
-                                                        .clickable {
-                                                            if (onAlternateClick != null) {
-                                                                onAlternateClick(altHash)
-                                                            } else {
-                                                                viewModel.viewAlternate(altHash)
-                                                            }
-                                                        }
+                                                        .clip(RoundedCornerShape(8.dp))
                                                         .border(
-                                                            width = if (isSelected) 2.dp else 0.dp,
-                                                            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                            width = if (isSelected) 2.dp else 1.dp,
+                                                            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.DarkGray.copy(alpha = 0.5f),
                                                             shape = RoundedCornerShape(8.dp)
                                                         )
-                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable(enabled = !isSelected) {
+                                                            val altHash = altItem.hash
+                                                            if (onAlternateClick != null && altHash != null) {
+                                                                onAlternateClick(altHash)
+                                                            } else if (altItem.id == originalPageFile?.id) {
+                                                                viewModel.clearViewingAlternate()
+                                                            } else {
+                                                                viewModel.setViewingAlternate(altItem)
+                                                            }
+                                                        }
                                                 ) {
-                                                    val thumbUrl = pageFile.thumbnailUrl
-                                                        .replace(Regex("(file_id=\\d+|hash=[a-fA-F0-9]+)"), "hash=$altHash")
                                                     coil.compose.AsyncImage(
-                                                        model = thumbUrl,
-                                                        contentDescription = "Alternate",
+                                                        model = altItem.thumbnailUrl,
+                                                        contentDescription = "Alternate ${idx + 1}",
                                                         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                                         modifier = Modifier.fillMaxSize()
                                                     )
+
+                                                    // Page index badge at top-left
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopStart)
+                                                            .padding(4.dp)
+                                                            .background(
+                                                                color = Color.Black.copy(alpha = 0.7f),
+                                                                shape = RoundedCornerShape(4.dp)
+                                                            )
+                                                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "#${idx + 1}",
+                                                            color = Color.White,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+
+                                                    // Current indicator at bottom
+                                                    if (isSelected) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomCenter)
+                                                                .fillMaxWidth()
+                                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
+                                                                .padding(vertical = 2.dp),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                text = "Current",
+                                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -444,6 +521,7 @@ fun FullScreenViewer(
                                         Box(modifier = Modifier.weight(1f)) {
                                             InlineTagInputField(
                                                 suggestions = tagSuggestions,
+                                                privacyKeyboardEnabled = isPrivacyKeyboard,
                                                 onQueryChanged = { query ->
                                                     coroutineScope.launch {
                                                         tagSuggestions = viewModel.fetchTagSuggestions(query)
@@ -1505,14 +1583,32 @@ fun AdvancedTagsSection(
     onNavigateToTagWiki: (String) -> Unit,
     onTogglePendingDelete: (String) -> Unit
 ) {
+    val sequenceNamespaces by viewModel.sequenceNamespaces.collectAsState()
+    val pageNamespace by viewModel.pageNamespace.collectAsState()
+
     val rawTags = tagsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-    val namespaceOrder = listOf("creator", "artist", "series", "copyright", "character", "general", "meta")
+    val cleanPageNs = pageNamespace.trim().removeSuffix(":").lowercase().ifEmpty { "page" }
+    val cleanSeqNs = sequenceNamespaces.map { it.trim().removeSuffix(":").lowercase() }.toSet() +
+            setOf("comic", "manga", "doujinshi", "pool", "set")
+
+    fun getNamespacePriority(ns: String): Int = when (ns) {
+        "creator", "artist", "studio" -> 10
+        "series", "copyright" -> 20
+        in cleanSeqNs -> 25
+        "character", "person" -> 30
+        "general" -> 40
+        "meta" -> 80
+        cleanPageNs, "page" -> 90
+        "system" -> 100
+        else -> 50
+    }
+
     val groupedTags = rawTags.groupBy { tag ->
         if (tag.contains(":")) tag.substringBefore(":").lowercase() else "general"
-    }.toSortedMap(compareBy { namespaceOrder.indexOf(it).let { i -> if (i == -1) 99 else i } })
+    }.toSortedMap(compareBy<String> { getNamespacePriority(it) }.thenBy { it })
 
     if (groupedTags.isEmpty()) {
-        Text("No tags assigned.", color = Color.Gray, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+        Text("No tags", color = Color.Gray, modifier = Modifier.padding(vertical = 8.dp))
         return
     }
 
@@ -1593,14 +1689,12 @@ fun AdvancedTagsSection(
 @Composable
 fun InlineTagInputField(
     suggestions: List<com.asadtoast.aether.data.TagSuggestion>,
+    privacyKeyboardEnabled: Boolean = true,
     onQueryChanged: (String) -> Unit,
     onTagSubmitted: (String) -> Unit
 ) {
     var text by remember { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
-    val context = LocalContext.current
-    val settingsManager = remember { com.asadtoast.aether.data.SettingsManager(context) }
-    val privacyKeyboardEnabled by settingsManager.privacyKeyboardFlow.collectAsState(initial = true)
 
     Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
         key(privacyKeyboardEnabled) {
@@ -1656,26 +1750,26 @@ fun InlineTagInputField(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    val finalTag = if (suggestion.value.contains("➔")) {
-                                        suggestion.value.substringAfter("➔").trim()
-                                    } else {
-                                        suggestion.value
-                                    }
-                                    onTagSubmitted(finalTag)
+                                    onTagSubmitted(suggestion.actualTag)
                                     text = ""
                                     focusManager.clearFocus()
                                 }
                                 .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(text = suggestion.value, fontSize = 14.sp)
-                            if (suggestion.count > 0) {
-                                Text(
-                                    text = suggestion.count.toInt().toString(),
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                            }
+                            Text(
+                                text = suggestion.value,
+                                fontSize = 14.sp,
+                                color = getNamespaceColor(suggestion.actualTag),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "(${suggestion.displayCount})",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
                         }
                     }
                 }

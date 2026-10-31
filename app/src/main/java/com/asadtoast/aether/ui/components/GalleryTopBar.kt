@@ -28,11 +28,28 @@ fun GalleryTopBar(
     onOpenSettings: () -> Unit,
     onEditTags: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isPrivacyKeyboard by viewModel.isPrivacyKeyboard.collectAsState()
     var showUploadDialog by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
     var deleteAfterUpload by remember { mutableStateOf(false) }
-
-    val context = androidx.compose.ui.platform.LocalContext.current
+    var forceReupload by remember { mutableStateOf(false) }
+    var batchUploadTags by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
+    var isSequenceUpload by remember { mutableStateOf(false) }
+    val sequenceNamespaces by viewModel.sequenceNamespaces.collectAsState()
+    val pageNamespace by viewModel.pageNamespace.collectAsState()
+    var selectedSeqNamespace by remember(sequenceNamespaces) {
+        mutableStateOf(sequenceNamespaces.firstOrNull() ?: "comic")
+    }
+    var sequenceTitle by remember { mutableStateOf("") }
+    var linkAsAlternates by remember { mutableStateOf(false) }
+    val privacyKeyboardOptions = remember(isPrivacyKeyboard) {
+        androidx.compose.foundation.text.KeyboardOptions(
+            capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
+            autoCorrectEnabled = !isPrivacyKeyboard,
+            keyboardType = if (isPrivacyKeyboard) androidx.compose.ui.text.input.KeyboardType.Password else androidx.compose.ui.text.input.KeyboardType.Text
+        )
+    }
     val filePickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -42,14 +59,37 @@ fun GalleryTopBar(
     }
 
     if (showUploadDialog) {
+        var uploadTagSuggestions by remember {
+            mutableStateOf<List<com.asadtoast.aether.data.TagSuggestion>>(emptyList())
+        }
+
+        LaunchedEffect(batchUploadTags.text, batchUploadTags.selection) {
+            val query = com.asadtoast.aether.ui.theme.extractActiveTagQuery(batchUploadTags)
+
+            if (query.length >= 2) {
+                kotlinx.coroutines.delay(300)
+                uploadTagSuggestions = viewModel.fetchTagSuggestions(query)
+            } else {
+                uploadTagSuggestions = emptyList()
+            }
+        }
+
+        val resetUploadDialog = {
+            showUploadDialog = false
+            selectedUris = emptyList()
+            forceReupload = false
+            batchUploadTags = androidx.compose.ui.text.input.TextFieldValue("")
+            uploadTagSuggestions = emptyList()
+            isSequenceUpload = false
+            sequenceTitle = ""
+            linkAsAlternates = false
+        }
+
         AlertDialog(
-            onDismissRequest = {
-                showUploadDialog = false
-                selectedUris = emptyList()
-            },
+            onDismissRequest = resetUploadDialog,
             title = { Text("Upload Files") },
             text = {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Button(onClick = { filePickerLauncher.launch(arrayOf("*/*")) }) {
                         Text("Select Files")
                     }
@@ -63,16 +103,128 @@ fun GalleryTopBar(
                         )
                         Text("Delete original files after upload")
                     }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = forceReupload,
+                            onCheckedChange = { forceReupload = it }
+                        )
+                        Text("Force reupload if previously deleted")
+                    }
+
+                    if (selectedUris.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = batchUploadTags,
+                                onValueChange = { batchUploadTags = it },
+                                label = { Text("Tags to add on import (comma separated)") },
+                                placeholder = { Text("creator:someone, series:something") },
+                                keyboardOptions = privacyKeyboardOptions,
+                                modifier = Modifier.fillMaxWidth(),
+                                minLines = 2,
+                                maxLines = 4
+                            )
+                            com.asadtoast.aether.ui.theme.TagSuggestionsDropdown(
+                                expanded = uploadTagSuggestions.isNotEmpty(),
+                                suggestions = uploadTagSuggestions,
+                                onDismissRequest = { uploadTagSuggestions = emptyList() },
+                                maxHeight = 200.dp,
+                                onSuggestionSelected = { suggestion ->
+                                    batchUploadTags = com.asadtoast.aether.ui.theme.applyTagSuggestion(batchUploadTags, suggestion)
+                                    uploadTagSuggestions = emptyList()
+                                }
+                            )
+                        }
+                    }
+
+                    if (selectedUris.size > 1) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = isSequenceUpload,
+                                onCheckedChange = { isSequenceUpload = it }
+                            )
+                            Text("Upload as ordered sequence (${pageNamespace}:1..N)")
+                        }
+
+                        if (isSequenceUpload) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            var nsExpanded by remember { mutableStateOf(false) }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(modifier = Modifier.weight(0.42f)) {
+                                    OutlinedTextField(
+                                        value = selectedSeqNamespace,
+                                        onValueChange = { selectedSeqNamespace = it },
+                                        label = { Text("Namespace") },
+                                        singleLine = true,
+                                        keyboardOptions = privacyKeyboardOptions,
+                                        trailingIcon = {
+                                            IconButton(onClick = { nsExpanded = true }) {
+                                                Icon(Icons.Default.ArrowDropDown, contentDescription = "Select namespace")
+                                            }
+                                        }
+                                    )
+                                    DropdownMenu(
+                                        expanded = nsExpanded,
+                                        onDismissRequest = { nsExpanded = false }
+                                    ) {
+                                        sequenceNamespaces.forEach { ns ->
+                                            DropdownMenuItem(
+                                                text = { Text(ns) },
+                                                onClick = {
+                                                    selectedSeqNamespace = ns
+                                                    nsExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = sequenceTitle,
+                                    onValueChange = { sequenceTitle = it },
+                                    label = { Text("Title / Group") },
+                                    placeholder = { Text("Optional") },
+                                    singleLine = true,
+                                    keyboardOptions = privacyKeyboardOptions,
+                                    modifier = Modifier.weight(0.58f)
+                                )
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = linkAsAlternates,
+                                onCheckedChange = { linkAsAlternates = it }
+                            )
+                            Text("Link files as Hydrus Alternates")
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         if (selectedUris.isNotEmpty()) {
-                            viewModel.uploadFiles(context, selectedUris, deleteAfterUpload)
+                            viewModel.uploadFiles(
+                                context = context,
+                                uris = selectedUris,
+                                deleteAfterUpload = deleteAfterUpload,
+                                forceReupload = forceReupload,
+                                batchTags = batchUploadTags.text,
+                                isSequence = isSequenceUpload && selectedUris.size > 1,
+                                sequenceNamespace = selectedSeqNamespace,
+                                sequenceTitle = sequenceTitle,
+                                linkAsAlternates = linkAsAlternates && selectedUris.size > 1
+                            )
                         }
-                        showUploadDialog = false
-                        selectedUris = emptyList()
+                        resetUploadDialog()
                     },
                     enabled = selectedUris.isNotEmpty()
                 ) {
@@ -80,10 +232,7 @@ fun GalleryTopBar(
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    showUploadDialog = false
-                    selectedUris = emptyList()
-                }) {
+                TextButton(onClick = resetUploadDialog) {
                     Text("Cancel", color = Color.Red)
                 }
             }

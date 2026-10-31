@@ -95,6 +95,12 @@ interface HydrusApiService {
         @Body request: FileActionRequest
     )
 
+    @POST("add_files/clear_file_deletion_record")
+    suspend fun clearFileDeletionRecord(
+        @Header("Hydrus-Client-API-Access-Key") apiKey: String,
+        @Body request: FileActionRequest
+    )
+
     @GET("add_tags/search_tags")
     suspend fun searchTags(
         @Header("Hydrus-Client-API-Access-Key") apiKey: String,

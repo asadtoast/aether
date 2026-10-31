@@ -148,8 +148,30 @@ class AetherViewModel(
     val clipboardTags = _clipboardTags.asStateFlow()
 
     // state for alternate files
-    private val _currentAlternates = MutableStateFlow<List<String>>(emptyList())
+    private val _currentAlternates = MutableStateFlow<List<FileMetadata>>(emptyList())
     val currentAlternates = _currentAlternates.asStateFlow()
+
+    val sequenceNamespaces = settingsManager.sequenceNamespacesFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = setOf("comic", "manga", "series", "doujin", "set")
+    )
+
+    val pageNamespace = settingsManager.pageNamespaceFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = "page"
+    )
+    val isPrivacyKeyboard = settingsManager.privacyKeyboardFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = true
+    )
+    val apiKey = settingsManager.apiKeyFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = ""
+    )
 
     // state for viewing a specific alternate file directly
     private val _viewingAlternate = MutableStateFlow<FileMetadata?>(null)
@@ -430,10 +452,10 @@ class AetherViewModel(
     private fun removeFileOptimistically(fileId: Long, onEmptyList: () -> Unit) {
         val viewingAlt = _viewingAlternate.value
         if (viewingAlt?.id == fileId) {
-            viewingAlt.hash?.let { altHash ->
-                _currentAlternates.update { list -> list.filterNot { it == altHash } }
-            }
+            _currentAlternates.update { list -> list.filterNot { it.id == fileId } }
             _viewingAlternate.value = null
+        } else {
+            _currentAlternates.update { list -> list.filterNot { it.id == fileId } }
         }
         val wasRemoved = currentActiveIds.remove(fileId)
         if (wasRemoved) {
@@ -941,10 +963,12 @@ class AetherViewModel(
     // fetch metadata for alternate files using their hashes
     suspend fun fetchAlternatesMetadata(hashes: List<String>): List<FileMetadata> {
         return try {
+            val tagDomain = settingsManager.tagDomainFlow.first().ifBlank { "my tags" }
             val result = hydrusRepository.getFileMetadataByHashes(hashes)
             val metadataList = result.getOrNull()?.metadata ?: return emptyList()
 
-            metadataList.map { metadata ->
+            metadataList.filter { it.is_trashed != true }.map { metadata ->
+                val tagsList = metadata.tags?.values?.find { it.name == tagDomain }?.display_tags?.get("0") ?: emptyList()
                 FileMetadata(
                     id = metadata.file_id,
                     hash = metadata.hash,
@@ -953,7 +977,8 @@ class AetherViewModel(
                     width = metadata.width?.toInt(),
                     height = metadata.height?.toInt(),
                     thumbnailUrl = hydrusRepository.getFileUrl(metadata.file_id, isThumbnail = true),
-                    fileUrl = hydrusRepository.getFileUrl(metadata.file_id, isThumbnail = false)
+                    fileUrl = hydrusRepository.getFileUrl(metadata.file_id, isThumbnail = false),
+                    tags = tagsList
                 )
             }
         } catch (e: Exception) {
@@ -962,18 +987,94 @@ class AetherViewModel(
         }
     }
 
+    private fun extractPageNumber(tags: List<String>, pageNs: String): Int? {
+        val prefix = "${pageNs.lowercase()}:"
+        val pageTag = tags.firstOrNull { it.lowercase().startsWith(prefix) } ?: return null
+        val numberPart = pageTag.substringAfter(":").trim()
+        return Regex("\\d+").find(numberPart)?.value?.toIntOrNull()
+    }
+
+    private fun compareNatural(a: String, b: String): Int {
+        val regex = Regex("(\\d+)|(\\D+)")
+        val partsA = regex.findAll(a).map { it.value }.toList()
+        val partsB = regex.findAll(b).map { it.value }.toList()
+        val len = minOf(partsA.size, partsB.size)
+        for (i in 0 until len) {
+            val pA = partsA[i]
+            val pB = partsB[i]
+            val numA = pA.toBigIntegerOrNull()
+            val numB = pB.toBigIntegerOrNull()
+            val cmp = if (numA != null && numB != null) {
+                numA.compareTo(numB)
+            } else {
+                pA.compareTo(pB, ignoreCase = true)
+            }
+            if (cmp != 0) return cmp
+        }
+        return partsA.size.compareTo(partsB.size)
+    }
+
     // alternates bar
     fun loadAlternates(hash: String) {
         viewModelScope.launch {
             try {
-                val result = hydrusRepository.getFileRelationships(hash)
+                val tagDomain = settingsManager.tagDomainFlow.first().ifBlank { "my tags" }
+                val seqNamespaces = sequenceNamespaces.value.map { it.lowercase() }.toSet()
+                val pageNs = pageNamespace.value
 
-                if (result.isSuccess) {
-                    val response = result.getOrNull()
+                val collectedHashes = linkedSetOf<String>()
+                collectedHashes.add(hash)
 
-                    val alternatesList = mutableListOf<String>()
+                // 1. Check if the file belongs to a sequence namespace (e.g. comic:title)
+                val initialMetaResult = hydrusRepository.getFileMetadataByHashes(listOf(hash))
+                val currentHydrusMeta = initialMetaResult.getOrNull()?.metadata?.firstOrNull()
+                val currentTags = currentHydrusMeta?.tags?.values
+                    ?.flatMap { it.display_tags?.get("0") ?: emptyList() }
+                    ?.distinct() ?: emptyList()
 
-                    val responseMap = response?.file_relationships
+                val matchingSequenceTag = currentTags.firstOrNull { tag ->
+                    val ns = tag.substringBefore(":", "").lowercase().trim()
+                    ns.isNotEmpty() && ns in seqNamespaces
+                }
+
+                val sequenceFiles = mutableListOf<FileMetadata>()
+                if (matchingSequenceTag != null) {
+                    val searchRes = hydrusRepository.searchFiles(
+                        tags = listOf(matchingSequenceTag),
+                        sortType = 2,
+                        sortAsc = true
+                    )
+                    val seqIds = searchRes.getOrNull()?.file_ids ?: emptyList()
+                    if (seqIds.isNotEmpty()) {
+                        seqIds.chunked(100).forEach { chunk ->
+                            val metaRes = hydrusRepository.getFileMetadata(chunk)
+                            metaRes.getOrNull()?.metadata?.filter { it.is_trashed != true }?.forEach { m ->
+                                val tList = m.tags?.values?.find { it.name == tagDomain }?.display_tags?.get("0")
+                                    ?: m.tags?.values?.flatMap { it.display_tags?.get("0") ?: emptyList() }?.distinct()
+                                    ?: emptyList()
+                                sequenceFiles.add(
+                                    FileMetadata(
+                                        id = m.file_id,
+                                        hash = m.hash,
+                                        size = m.size,
+                                        mime = m.mime,
+                                        width = m.width?.toInt(),
+                                        height = m.height?.toInt(),
+                                        thumbnailUrl = hydrusRepository.getFileUrl(m.file_id, isThumbnail = true),
+                                        fileUrl = hydrusRepository.getFileUrl(m.file_id, isThumbnail = false),
+                                        tags = tList
+                                    )
+                                )
+                                m.hash?.let { collectedHashes.add(it) }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Also check Hydrus file relationships (Alternates)
+                val relResult = hydrusRepository.getFileRelationships(hash)
+                if (relResult.isSuccess) {
+                    val responseMap = relResult.getOrNull()?.file_relationships
                     val hashData = responseMap?.get(hash) as? Map<*, *>
 
                     hashData?.forEach { (key, value) ->
@@ -981,29 +1082,38 @@ class AetherViewModel(
                         if (key.toString().toIntOrNull() != null && value is List<*>) {
                             value.forEach { hashItem ->
                                 val hashString = hashItem.toString()
-                                // thing to not include original hash and duplicate stuff
-                                if (hashString != hash && !alternatesList.contains(hashString)) {
-                                    alternatesList.add(hashString)
+                                if (hashString.isNotBlank()) {
+                                    collectedHashes.add(hashString)
                                 }
                             }
                         }
                     }
+                }
 
-                    if (alternatesList.isNotEmpty()) {
-                        val metadataResult = hydrusRepository.getFileMetadataByHashes(alternatesList)
-                        val validHashes = metadataResult.getOrNull()?.metadata
-                            ?.filter { it.is_trashed != true }
-                            ?.mapNotNull { it.hash }
-                            ?.toSet()
+                val existingHashes = sequenceFiles.mapNotNull { it.hash }.toSet()
+                val missingHashes = collectedHashes.filter { it !in existingHashes }
 
-                        _currentAlternates.value = if (validHashes != null) {
-                            alternatesList.filter { it in validHashes }
-                        } else {
-                            alternatesList
+                val additionalFiles = if (missingHashes.isNotEmpty()) {
+                    fetchAlternatesMetadata(missingHashes)
+                } else {
+                    emptyList()
+                }
+
+                val allFiles = (sequenceFiles + additionalFiles).distinctBy { it.id }
+
+                // Only show carousel if there is more than 1 file in the group/sequence
+                if (allFiles.size > 1) {
+                    val sortedFiles = allFiles.sortedWith { a, b ->
+                        val pageA = extractPageNumber(a.tags, pageNs)
+                        val pageB = extractPageNumber(b.tags, pageNs)
+                        when {
+                            pageA != null && pageB != null && pageA != pageB -> pageA.compareTo(pageB)
+                            pageA != null && pageB == null -> -1
+                            pageA == null && pageB != null -> 1
+                            else -> a.id.compareTo(b.id)
                         }
-                    } else {
-                        _currentAlternates.value = emptyList()
                     }
+                    _currentAlternates.value = sortedFiles
                 } else {
                     _currentAlternates.value = emptyList()
                 }
@@ -1015,6 +1125,11 @@ class AetherViewModel(
 
     // new functions to fix the recursive alternate thumbnail to file display
     fun viewAlternate(hash: String) {
+        val cached = _currentAlternates.value.firstOrNull { it.hash == hash }
+        if (cached != null) {
+            setViewingAlternate(cached)
+            return
+        }
         viewModelScope.launch {
             val metadataList = fetchAlternatesMetadata(listOf(hash))
             setViewingAlternate(metadataList.firstOrNull())
@@ -1030,7 +1145,17 @@ class AetherViewModel(
     }
 
     // function to upload files via streaming to avoid OOM on large files
-    fun uploadFiles(context: Context, uris: List<Uri>, deleteAfterUpload: Boolean = false) {
+    fun uploadFiles(
+        context: Context,
+        uris: List<Uri>,
+        deleteAfterUpload: Boolean = false,
+        forceReupload: Boolean = false,
+        batchTags: String = "",
+        isSequence: Boolean = false,
+        sequenceNamespace: String = "comic",
+        sequenceTitle: String = "",
+        linkAsAlternates: Boolean = false
+    ) {
         if (uris.isEmpty()) return
 
         batchJob?.cancel()
@@ -1045,18 +1170,17 @@ class AetherViewModel(
                 val errorsList = mutableListOf<Pair<String, String>>()
                 val contentResolver = context.contentResolver
 
-                for (uri in uris) {
-                    if (!isActive) break
+                data class UriFileInfo(val uri: Uri, val fileName: String, val fileSize: Long, val mimeType: String)
 
+                val fileInfoList = uris.map { uri ->
                     val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
-
                     var fileName = "Unknown file"
                     var fileSize = -1L
                     contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                         if (cursor.moveToFirst()) {
                             val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
                             if (nameIndex != -1) {
-                                fileName = cursor.getString(nameIndex)
+                                fileName = cursor.getString(nameIndex) ?: "Unknown file"
                             }
                             val sizeIndex = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
                             if (sizeIndex != -1) {
@@ -1064,14 +1188,34 @@ class AetherViewModel(
                             }
                         }
                     }
+                    UriFileInfo(uri, fileName, fileSize, mimeType)
+                }.let { list ->
+                    if (isSequence || linkAsAlternates) {
+                        list.sortedWith { a, b -> compareNatural(a.fileName, b.fileName) }
+                    } else {
+                        list
+                    }
+                }
+
+                val uploadedHashes = mutableListOf<String>()
+                val tagDomain = settingsManager.tagDomainFlow.first().ifBlank { "my tags" }
+                val cleanSeqNs = sequenceNamespace.trim().removeSuffix(":").ifBlank { "comic" }
+                val cleanSeqTitle = sequenceTitle.trim()
+                val pageNs = pageNamespace.value.trim().removeSuffix(":").ifBlank { "page" }
+
+                val rawBatchTagsList = batchTags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                val translatedBatchTags = if (rawBatchTagsList.isNotEmpty()) translateTags(rawBatchTagsList) else emptyList()
+
+                for ((index, info) in fileInfoList.withIndex()) {
+                    if (!isActive) break
 
                     val requestBody = object : RequestBody() {
-                        override fun contentType() = mimeType.toMediaTypeOrNull()
+                        override fun contentType() = info.mimeType.toMediaTypeOrNull()
 
-                        override fun contentLength(): Long = fileSize
+                        override fun contentLength(): Long = info.fileSize
 
                         override fun writeTo(sink: BufferedSink) {
-                            contentResolver.openInputStream(uri)?.use { inputStream ->
+                            contentResolver.openInputStream(info.uri)?.use { inputStream ->
                                 inputStream.source().use { source ->
                                     sink.writeAll(source)
                                 }
@@ -1079,31 +1223,56 @@ class AetherViewModel(
                         }
                     }
 
-                    val result = hydrusRepository.addFile(requestBody)
+                    var result = hydrusRepository.addFile(requestBody)
                     if (result.isSuccess) {
-                        val response = result.getOrNull()
-                        val status = response?.status ?: 3 // default to failed if null
+                        var response = result.getOrNull()
+                        var status = response?.status ?: 3 // default to failed if null
+                        var fileHash = response?.hash
+
+                        if (status == 3 && forceReupload && !fileHash.isNullOrBlank()) {
+                            hydrusRepository.restoreFile(hash = fileHash)
+                            hydrusRepository.clearFileDeletionRecord(hash = fileHash)
+                            val retryResult = hydrusRepository.addFile(requestBody)
+                            if (retryResult.isSuccess) {
+                                response = retryResult.getOrNull()
+                                status = response?.status ?: status
+                                fileHash = response?.hash ?: fileHash
+                            }
+                        }
 
                         when (status) {
                             1 -> successCount++
                             2 -> presentCount++
                             3 -> {
                                 failedCount++
-                                errorsList.add(fileName to "Rejected: File is in the server's trash")
+                                errorsList.add(info.fileName to "Rejected: File is in the server's trash or previously deleted")
                             }
                             4 -> {
                                 failedCount++
-                                errorsList.add(fileName to "Rejected: Server processing failed (FFmpeg timeout or invalid format)")
+                                errorsList.add(info.fileName to "Rejected: Server processing failed (FFmpeg timeout or invalid format)")
                             }
                             else -> {
                                 failedCount++
-                                errorsList.add(fileName to "Rejected: Unknown API status $status")
+                                errorsList.add(info.fileName to "Rejected: Unknown API status $status")
+                            }
+                        }
+
+                        if ((status == 1 || status == 2) && !fileHash.isNullOrBlank()) {
+                            uploadedHashes.add(fileHash)
+
+                            if (isSequence) {
+                                hydrusRepository.addTags(
+                                    AddTagsRequest(
+                                        hashes = listOf(fileHash),
+                                        service_names_to_tags = mapOf(tagDomain to listOf("${pageNs}:${index + 1}"))
+                                    )
+                                )
                             }
                         }
 
                         if (deleteAfterUpload && (status == 1 || status == 2)) {
                             try {
-                                android.provider.DocumentsContract.deleteDocument(contentResolver, uri)
+                                android.provider.DocumentsContract.deleteDocument(contentResolver, info.uri)
                             } catch (_: SecurityException) {
                             } catch (e: Exception) {
                                 e.printStackTrace()
@@ -1113,9 +1282,40 @@ class AetherViewModel(
                         failedCount++
                         val exception = result.exceptionOrNull()
                         val errorMsg = exception?.message ?: "Unknown network error"
-                        errorsList.add(fileName to errorMsg)
+                        errorsList.add(info.fileName to errorMsg)
                     }
                     _uiState.update { it.copy(batchProgress = it.batchProgress + 1) }
+                }
+
+                if (uploadedHashes.isNotEmpty()) {
+                    val commonBatchTags = mutableListOf<String>()
+                    commonBatchTags.addAll(translatedBatchTags)
+                    if (isSequence && cleanSeqTitle.isNotEmpty()) {
+                        commonBatchTags.add("${cleanSeqNs}:${cleanSeqTitle}")
+                    }
+                    if (commonBatchTags.isNotEmpty()) {
+                        hydrusRepository.addTags(
+                            AddTagsRequest(
+                                hashes = uploadedHashes,
+                                service_names_to_tags = mapOf(tagDomain to commonBatchTags.distinct())
+                            )
+                        )
+                    }
+                }
+
+                if (linkAsAlternates && uploadedHashes.size >= 2) {
+                    val hashA = uploadedHashes.first()
+                    val remainingHashes = uploadedHashes.drop(1)
+                    val relationshipsList = remainingHashes.map { hashB ->
+                        com.asadtoast.aether.data.FileRelationship(
+                            hash_a = hashA,
+                            hash_b = hashB,
+                            relationship = 0
+                        )
+                    }
+                    hydrusRepository.setFileRelationships(
+                        com.asadtoast.aether.data.SetFileRelationshipsRequest(relationships = relationshipsList)
+                    )
                 }
 
                 _uiState.update {

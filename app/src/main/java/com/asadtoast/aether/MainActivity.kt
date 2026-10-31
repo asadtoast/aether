@@ -1,5 +1,6 @@
 package com.asadtoast.aether
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -8,45 +9,41 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.Constraints
-import androidx.work.NetworkType
-import androidx.work.WorkManager
-import com.asadtoast.aether.data.SettingsManager
-import com.asadtoast.aether.ui.FullScreenViewer
-import com.asadtoast.aether.ui.GalleryScreen
-import com.asadtoast.aether.ui.SettingsScreen
-import com.asadtoast.aether.ui.WikiScreen
-import com.asadtoast.aether.ui.theme.HydrusClientTheme
-import com.asadtoast.aether.ui.TagDetailDialog
-import com.asadtoast.aether.viewmodel.AetherViewModel
-import com.asadtoast.aether.work.BackupWorker
-import java.util.concurrent.TimeUnit
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import coil.ImageLoader
 import coil.compose.LocalImageLoader
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
-import android.os.Build
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.rememberCoroutineScope
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import com.asadtoast.aether.data.SettingsManager
 import com.asadtoast.aether.ui.DuplicateProcessingScreen
+import com.asadtoast.aether.ui.FullScreenViewer
+import com.asadtoast.aether.ui.GalleryScreen
+import com.asadtoast.aether.ui.SettingsScreen
+import com.asadtoast.aether.ui.TagDetailDialog
+import com.asadtoast.aether.ui.WikiScreen
+import com.asadtoast.aether.ui.theme.HydrusClientTheme
+import com.asadtoast.aether.viewmodel.AetherViewModel
 import com.asadtoast.aether.viewmodel.DuplicateViewModel
 import com.asadtoast.aether.viewmodel.WikiViewModel
-import kotlinx.coroutines.launch
+import com.asadtoast.aether.work.BackupWorker
+import java.util.concurrent.TimeUnit
 
 val LocalApiKey = androidx.compose.runtime.compositionLocalOf<String> { error("API Key not initialized") }
 
@@ -264,17 +261,12 @@ class MainActivity : ComponentActivity() {
                                                     overlayStack.add(OverlayScreen.TagDetail(entity))
                                                 },
                                                 onAlternateClick = { hash: String ->
-                                                    coroutineScope.launch {
-                                                        val allHashes = viewModel.currentAlternates.value
-                                                        if (allHashes.isNotEmpty()) {
-                                                            val alternatesMetadata = viewModel.fetchAlternatesMetadata(allHashes)
-                                                            val targetIndex = alternatesMetadata.indexOfFirst { it.hash == hash }.coerceAtLeast(0)
-                                                            if (alternatesMetadata.isNotEmpty()) {
-                                                                overlayStack.add(OverlayScreen.GalleryViewer(alternatesMetadata, targetIndex))
-                                                            } else {
-                                                                android.widget.Toast.makeText(context, "Failed to load alternates", android.widget.Toast.LENGTH_SHORT).show()
-                                                            }
-                                                        }
+                                                    val alternatesMetadata = viewModel.currentAlternates.value
+                                                    if (alternatesMetadata.isNotEmpty()) {
+                                                        val targetIndex = alternatesMetadata.indexOfFirst { it.hash == hash }.coerceAtLeast(0)
+                                                        overlayStack.add(OverlayScreen.GalleryViewer(alternatesMetadata, targetIndex))
+                                                    } else {
+                                                        android.widget.Toast.makeText(context, "Failed to load alternates", android.widget.Toast.LENGTH_SHORT).show()
                                                     }
                                                 }
                                             )
@@ -409,17 +401,17 @@ class MainActivity : ComponentActivity() {
                                             overlayStack.add(OverlayScreen.TagDetail(entity))
                                         },
                                         onAlternateClick = { hash: String ->
-                                            coroutineScope.launch {
-                                                val allHashes = viewModel.currentAlternates.value
-                                                if (allHashes.isNotEmpty()) {
-                                                    val alternatesMetadata = viewModel.fetchAlternatesMetadata(allHashes)
-                                                    val targetIndex = alternatesMetadata.indexOfFirst { it.hash == hash }.coerceAtLeast(0)
-                                                    if (alternatesMetadata.isNotEmpty()) {
-                                                        overlayStack.add(OverlayScreen.GalleryViewer(alternatesMetadata, targetIndex))
-                                                    } else {
-                                                        android.widget.Toast.makeText(context, "Failed to load alternates", android.widget.Toast.LENGTH_SHORT).show()
-                                                    }
+                                            val alternatesMetadata = viewModel.currentAlternates.value
+                                            if (alternatesMetadata.isNotEmpty()) {
+                                                val targetIndex = alternatesMetadata.indexOfFirst { it.hash == hash }.coerceAtLeast(0)
+                                                val lastIdx = overlayStack.lastIndex
+                                                if (lastIdx >= 0 && overlayStack[lastIdx] is OverlayScreen.GalleryViewer) {
+                                                    overlayStack[lastIdx] = OverlayScreen.GalleryViewer(alternatesMetadata, targetIndex)
+                                                } else {
+                                                    overlayStack.add(OverlayScreen.GalleryViewer(alternatesMetadata, targetIndex))
                                                 }
+                                            } else {
+                                                android.widget.Toast.makeText(context, "Failed to load alternates", android.widget.Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     )
@@ -451,17 +443,12 @@ class MainActivity : ComponentActivity() {
                                             overlayStack.add(OverlayScreen.TagDetail(entity))
                                         },
                                         onAlternateClick = { hash: String ->
-                                            coroutineScope.launch {
-                                                val allHashes = viewModel.currentAlternates.value
-                                                if (allHashes.isNotEmpty()) {
-                                                    val alternatesMetadata = viewModel.fetchAlternatesMetadata(allHashes)
-                                                    val targetIndex = alternatesMetadata.indexOfFirst { it.hash == hash }.coerceAtLeast(0)
-                                                    if (alternatesMetadata.isNotEmpty()) {
-                                                        overlayStack.add(OverlayScreen.GalleryViewer(alternatesMetadata, targetIndex))
-                                                    } else {
-                                                        android.widget.Toast.makeText(context, "Failed to load alternates", android.widget.Toast.LENGTH_SHORT).show()
-                                                    }
-                                                }
+                                            val alternatesMetadata = viewModel.currentAlternates.value
+                                            if (alternatesMetadata.isNotEmpty()) {
+                                                val targetIndex = alternatesMetadata.indexOfFirst { it.hash == hash }.coerceAtLeast(0)
+                                                overlayStack.add(OverlayScreen.GalleryViewer(alternatesMetadata, targetIndex))
+                                            } else {
+                                                android.widget.Toast.makeText(context, "Failed to load alternates", android.widget.Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     )

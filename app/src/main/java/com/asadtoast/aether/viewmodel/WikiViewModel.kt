@@ -239,6 +239,18 @@ class WikiViewModel(
     private val _visibleCategories = MutableStateFlow<Set<String>>(emptySet())
     val visibleCategories: StateFlow<Set<String>> = _visibleCategories.asStateFlow()
 
+    val sequenceNamespaces = settingsManager.sequenceNamespacesFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = SettingsManager.DEFAULT_SEQUENCE_NAMESPACES
+    )
+
+    val pageNamespace = settingsManager.pageNamespaceFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = "page"
+    )
+
     init {
         viewModelScope.launch {
             settingsManager.visibleCategoriesFlow.collect { categories ->

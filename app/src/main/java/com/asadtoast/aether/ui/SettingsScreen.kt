@@ -75,6 +75,16 @@ fun SettingsScreen(
     val hidePsd by settingsManager.hidePsdFlow.collectAsState(initial = false)
     val hideZip by settingsManager.hideZipFlow.collectAsState(initial = false)
 
+    // sequence / comic settings
+    val currentSequenceNamespacesSet by settingsManager.sequenceNamespacesFlow.collectAsState(
+        initial = setOf("comic", "manga", "doujinshi", "pool", "set")
+    )
+    val currentPageNamespace by settingsManager.pageNamespaceFlow.collectAsState(initial = "page")
+    var sequenceNamespacesInput by remember(currentSequenceNamespacesSet) {
+        mutableStateOf(currentSequenceNamespacesSet.joinToString(", "))
+    }
+    var pageNamespaceInput by remember(currentPageNamespace) { mutableStateOf(currentPageNamespace) }
+
     // max hamming distance
     val currentMaxHamming by settingsManager.maxHammingDistanceFlow.collectAsState(initial = 4)
     var maxHammingState by remember(currentMaxHamming) { mutableFloatStateOf(currentMaxHamming.toFloat()) }
@@ -361,6 +371,49 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
+        // sequence / comic settings
+        Text(
+            text = "Comic & Sequence settings",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = sequenceNamespacesInput,
+            onValueChange = { sequenceNamespacesInput = it },
+            label = { Text("Sequence Namespaces (comma separated)") },
+            placeholder = { Text("comic, manga, doujinshi, pool, set") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = !isPrivacyKeyboard,
+                keyboardType = if (isPrivacyKeyboard) KeyboardType.Password else KeyboardType.Text,
+                imeAction = ImeAction.Next
+            )
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = pageNamespaceInput,
+            onValueChange = { pageNamespaceInput = it },
+            label = { Text("Page Namespace") },
+            placeholder = { Text("page") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = !isPrivacyKeyboard,
+                keyboardType = if (isPrivacyKeyboard) KeyboardType.Password else KeyboardType.Text,
+                imeAction = ImeAction.Done
+            )
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
         // duplicate processing settings
         Text(
             text = "Duplicate processing settings",
@@ -475,6 +528,14 @@ fun SettingsScreen(
                     settingsManager.saveFileDomain(fileDomainInput)
                     settingsManager.saveTagDomain(tagDomainInput)
                     settingsManager.saveBackupDestinationDomain(backupDomainInput)
+                    val parsedNamespaces = sequenceNamespacesInput
+                        .split(",")
+                        .map { it.trim().removeSuffix(":").lowercase() }
+                        .filter { it.isNotEmpty() }
+                        .toSet()
+                        .ifEmpty { setOf("comic", "manga", "doujinshi", "pool", "set") }
+                    settingsManager.saveSequenceNamespaces(parsedNamespaces)
+                    settingsManager.savePageNamespace(pageNamespaceInput.trim().removeSuffix(":").lowercase().ifEmpty { "page" })
                     onSettingsSaved()
                 }
             },
@@ -508,7 +569,10 @@ fun DomainDropdown(
             label = { Text(label) },
             modifier = Modifier
                 .fillMaxWidth()
-                .menuAnchor(),
+                .menuAnchor(
+                    type = androidx.compose.material3.MenuAnchorType.PrimaryNotEditable,
+                    enabled = true
+                ),
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
             keyboardOptions = KeyboardOptions(
