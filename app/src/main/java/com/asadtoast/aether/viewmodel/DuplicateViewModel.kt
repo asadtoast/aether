@@ -8,6 +8,7 @@ import com.asadtoast.aether.data.FileRelationship
 import com.asadtoast.aether.data.HydrusRepository
 import com.asadtoast.aether.data.SetFileRelationshipsRequest
 import com.asadtoast.aether.data.SettingsManager
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,9 +79,12 @@ class DuplicateViewModel(
             lastUsedDistance = distance
             lastUsedDomain = domain
 
-            val realCount = hydrusRepository.getPotentialPairsCount(distance).getOrNull()?.potential_duplicates_count
+            val countDeferred = async { hydrusRepository.getPotentialPairsCount(distance) }
+            val pairsDeferred = async { hydrusRepository.getPotentialPairs(distance) }
 
-            hydrusRepository.getPotentialPairs(distance)
+            val realCount = countDeferred.await().getOrNull()?.potential_duplicates_count
+
+            pairsDeferred.await()
                 .onSuccess { response ->
                     val pairs = response?.potential_duplicate_pairs ?: run {
                         _isLoading.value = false

@@ -10,35 +10,40 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 object HydrusNetwork {
 
     private val logging = HttpLoggingInterceptor().apply {
-        level = HttpLoggingInterceptor.Level.BODY
+        level = HttpLoggingInterceptor.Level.BASIC
     }
 
     private val client = OkHttpClient.Builder()
         .addInterceptor(logging)
-        .connectTimeout(10, java.util.concurrent.TimeUnit.MINUTES)
+        .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(10, java.util.concurrent.TimeUnit.MINUTES)
         .writeTimeout(10, java.util.concurrent.TimeUnit.MINUTES)
         .build()
+
     private val moshi = Moshi.Builder()
         .add(KotlinJsonAdapterFactory())
         .build()
 
+    @Volatile
     private var currentApi: HydrusApiService? = null
     private var currentIp: String = ""
     private var currentPort: String = ""
 
     // centralized URL generator
     fun buildBaseUrl(address: String, port: String): String {
-        val hasProtocol = address.startsWith("http://") || address.startsWith("https://")
+        val cleanAddress = address.trim()
+        val cleanPort = port.trim()
+        val hasProtocol = cleanAddress.startsWith("http://") || cleanAddress.startsWith("https://")
         val protocol = if (hasProtocol) "" else "http://"
-        val portSuffix = if (port.isBlank() || port == "80" || port == "443") "" else ":$port"
+        val portSuffix = if (cleanPort.isBlank() || cleanPort == "80" || cleanPort == "443") "" else ":$cleanPort"
 
-        var fullUrl = "$protocol$address$portSuffix"
+        var fullUrl = "$protocol$cleanAddress$portSuffix"
         if (!fullUrl.endsWith("/")) fullUrl += "/"
 
         return fullUrl
     }
 
+    @Synchronized
     fun getApi(ip: String, port: String): HydrusApiService {
         if (currentApi == null || currentIp != ip || currentPort != port) {
             currentIp = ip

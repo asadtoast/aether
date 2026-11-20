@@ -8,9 +8,13 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.io.IOException
 
 val Context.dataStore by preferencesDataStore(name = "settings")
@@ -93,37 +97,50 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[PAGE_NAMESPACE_KEY] = namespace }
     }
 
-    val apiKeyFlow: Flow<String> = context.dataStore.data.map { it[API_KEY] ?: "" }
-    val serverIpFlow: Flow<String> = context.dataStore.data.map { it[SERVER_IP] ?: "127.0.0.1" }
-    val serverPortFlow: Flow<String> = context.dataStore.data.map { it[PORT_KEY] ?: "45869" }
-    val darkModeFlow: Flow<Boolean> = context.dataStore.data.map { it[DARK_MODE_KEY] ?: true }
-    val gridColumnsFlow: Flow<Int> = context.dataStore.data.map { it[GRID_COLUMNS_KEY] ?: 3 }
-
-    val hidePdfFlow: Flow<Boolean> = context.dataStore.data
+    private val safeDataFlow = context.dataStore.data
         .catch { exception ->
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
-        .map { it[HIDE_PDF_KEY] ?: false }
 
-    val hidePsdFlow: Flow<Boolean> = context.dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { it[HIDE_PSD_KEY] ?: false }
+    @Volatile var currentApiKey: String = ""
+        private set
+    @Volatile var currentServerIp: String = "127.0.0.1"
+        private set
+    @Volatile var currentServerPort: String = "45869"
+        private set
+    @Volatile var currentFileDomain: String = "my files"
+        private set
+    @Volatile var currentTagDomain: String = "my tags"
+        private set
 
-    val hideZipFlow: Flow<Boolean> = context.dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
+    init {
+        CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+            safeDataFlow.collect { prefs ->
+                currentApiKey = prefs[API_KEY] ?: ""
+                currentServerIp = prefs[SERVER_IP] ?: "127.0.0.1"
+                currentServerPort = prefs[PORT_KEY] ?: "45869"
+                currentFileDomain = prefs[FILE_DOMAIN_KEY] ?: "my files"
+                currentTagDomain = prefs[TAG_DOMAIN_KEY] ?: "my tags"
+            }
         }
-        .map { it[HIDE_ZIP_KEY] ?: false }
-    val hideVideosFlow: Flow<Boolean> = context.dataStore.data.map { it[HIDE_VIDEOS_KEY] ?: false }
-    val gifAutoLoopFlow: Flow<Boolean> = context.dataStore.data.map { it[GIF_AUTO_LOOP_KEY] ?: true }
-    val visibleCategoriesFlow: Flow<Set<String>> = context.dataStore.data.map { it[VISIBLE_CATEGORIES_KEY] ?: DEFAULT_CATEGORIES }
-    val privacyKeyboardFlow: Flow<Boolean> = context.dataStore.data.map { it[PRIVACY_KEYBOARD_KEY] ?: true }
-    val maxHammingDistanceFlow: Flow<Int> = context.dataStore.data.map { it[MAX_HAMMING_DISTANCE_KEY] ?: 4 }
-    val fileDomainFlow: Flow<String> = context.dataStore.data.map { it[FILE_DOMAIN_KEY] ?: "my files" }
-    val tagDomainFlow: Flow<String> = context.dataStore.data.map { it[TAG_DOMAIN_KEY] ?: "my tags" }
-    val backupDestinationDomainFlow: Flow<String> = context.dataStore.data.map { it[BACKUP_DESTINATION_DOMAIN_KEY] ?: "my files" }
-    val sequenceNamespacesFlow: Flow<Set<String>> = context.dataStore.data.map { it[SEQUENCE_NAMESPACES_KEY] ?: DEFAULT_SEQUENCE_NAMESPACES }
-    val pageNamespaceFlow: Flow<String> = context.dataStore.data.map { it[PAGE_NAMESPACE_KEY] ?: "page" }
+    }
+
+    val apiKeyFlow: Flow<String> = safeDataFlow.map { it[API_KEY] ?: "" }
+    val serverIpFlow: Flow<String> = safeDataFlow.map { it[SERVER_IP] ?: "127.0.0.1" }
+    val serverPortFlow: Flow<String> = safeDataFlow.map { it[PORT_KEY] ?: "45869" }
+    val darkModeFlow: Flow<Boolean> = safeDataFlow.map { it[DARK_MODE_KEY] ?: true }
+    val gridColumnsFlow: Flow<Int> = safeDataFlow.map { it[GRID_COLUMNS_KEY] ?: 3 }
+    val hidePdfFlow: Flow<Boolean> = safeDataFlow.map { it[HIDE_PDF_KEY] ?: false }
+    val hidePsdFlow: Flow<Boolean> = safeDataFlow.map { it[HIDE_PSD_KEY] ?: false }
+    val hideZipFlow: Flow<Boolean> = safeDataFlow.map { it[HIDE_ZIP_KEY] ?: false }
+    val hideVideosFlow: Flow<Boolean> = safeDataFlow.map { it[HIDE_VIDEOS_KEY] ?: false }
+    val gifAutoLoopFlow: Flow<Boolean> = safeDataFlow.map { it[GIF_AUTO_LOOP_KEY] ?: true }
+    val visibleCategoriesFlow: Flow<Set<String>> = safeDataFlow.map { it[VISIBLE_CATEGORIES_KEY] ?: DEFAULT_CATEGORIES }
+    val privacyKeyboardFlow: Flow<Boolean> = safeDataFlow.map { it[PRIVACY_KEYBOARD_KEY] ?: true }
+    val maxHammingDistanceFlow: Flow<Int> = safeDataFlow.map { it[MAX_HAMMING_DISTANCE_KEY] ?: 4 }
+    val fileDomainFlow: Flow<String> = safeDataFlow.map { it[FILE_DOMAIN_KEY] ?: "my files" }
+    val tagDomainFlow: Flow<String> = safeDataFlow.map { it[TAG_DOMAIN_KEY] ?: "my tags" }
+    val backupDestinationDomainFlow: Flow<String> = safeDataFlow.map { it[BACKUP_DESTINATION_DOMAIN_KEY] ?: "my files" }
+    val sequenceNamespacesFlow: Flow<Set<String>> = safeDataFlow.map { it[SEQUENCE_NAMESPACES_KEY] ?: DEFAULT_SEQUENCE_NAMESPACES }
+    val pageNamespaceFlow: Flow<String> = safeDataFlow.map { it[PAGE_NAMESPACE_KEY] ?: "page" }
 }

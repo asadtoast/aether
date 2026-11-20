@@ -157,43 +157,50 @@ class WikiViewModel(
 
     // check for backup
     fun checkForBackup() {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
             isCheckingBackup = true
-            val backupTag = "app_backup:tag_wiki"
-            val backupDomain = settingsManager.backupDestinationDomainFlow.first()
-            hydrusRepository.searchFiles(tags = listOf(backupTag), service = backupDomain)
-                .onSuccess { response ->
-                    if (response.file_ids.isNotEmpty()) {
-                        hydrusRepository.getFileMetadata(fileIds = response.file_ids).onSuccess { metaResponse ->
-                            val backup = metaResponse.metadata.maxByOrNull { it.realImportedTime }
-                            _latestBackup.value = if (backup != null) BackupInfo(backup.file_id,
-                                backup.realImportedTime
-                            ) else null
+            try {
+                withContext(Dispatchers.IO) {
+                    val backupTag = "app_backup:tag_wiki"
+                    val backupDomain = settingsManager.backupDestinationDomainFlow.first()
+                    hydrusRepository.searchFiles(tags = listOf(backupTag), service = backupDomain)
+                        .onSuccess { response ->
+                            if (response.file_ids.isNotEmpty()) {
+                                hydrusRepository.getFileMetadata(fileIds = response.file_ids).onSuccess { metaResponse ->
+                                    val backup = metaResponse.metadata.maxByOrNull { it.realImportedTime }
+                                    _latestBackup.value = if (backup != null) BackupInfo(backup.file_id,
+                                        backup.realImportedTime
+                                    ) else null
+                                }
+                            } else _latestBackup.value = null
                         }
-                    } else _latestBackup.value = null
                 }
-            isCheckingBackup = false
+            } finally {
+                isCheckingBackup = false
+            }
         }
     }
 
     // manual backup
     fun forceManualBackup() {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
             isBackupProcessing = true
             try {
-                val backupTag = "app_backup:tag_wiki"
-                val backupDomain = settingsManager.backupDestinationDomainFlow.first()
-                hydrusRepository.searchFiles(tags = listOf(backupTag), service = backupDomain).onSuccess { res ->
-                    res.file_ids.forEach { hydrusRepository.trashFile(fileId = it, fileDomainOverride = backupDomain) }
-                }
+                withContext(Dispatchers.IO) {
+                    val backupTag = "app_backup:tag_wiki"
+                    val backupDomain = settingsManager.backupDestinationDomainFlow.first()
+                    hydrusRepository.searchFiles(tags = listOf(backupTag), service = backupDomain).onSuccess { res ->
+                        res.file_ids.forEach { hydrusRepository.trashFile(fileId = it, fileDomainOverride = backupDomain) }
+                    }
 
-                backupManager.createBackupZip()?.let { requestBody ->
-                    hydrusRepository.addFile(requestBody, fileDomainOverride = backupDomain).onSuccess { addResponse ->
-                        hydrusRepository.restoreFile(hash = addResponse.hash, fileDomainOverride = backupDomain)
-                        val tagDomain = settingsManager.tagDomainFlow.first()
-                        val tagRequest = AddTagsRequest(hash = addResponse.hash, service_names_to_tags = mapOf(tagDomain to listOf(backupTag)))
-                        hydrusRepository.addTags(tagRequest)
-                        checkForBackup()
+                    backupManager.createBackupZip()?.let { requestBody ->
+                        hydrusRepository.addFile(requestBody, fileDomainOverride = backupDomain).onSuccess { addResponse ->
+                            hydrusRepository.restoreFile(hash = addResponse.hash, fileDomainOverride = backupDomain)
+                            val tagDomain = settingsManager.tagDomainFlow.first()
+                            val tagRequest = AddTagsRequest(hash = addResponse.hash, service_names_to_tags = mapOf(tagDomain to listOf(backupTag)))
+                            hydrusRepository.addTags(tagRequest)
+                            checkForBackup()
+                        }
                     }
                 }
             } finally {
@@ -205,26 +212,28 @@ class WikiViewModel(
 
     // restore backup
     fun executeRestore(fileId: Long, merge: Boolean = false) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
             isBackupProcessing = true
             try {
-                hydrusRepository.getFile(fileId).onSuccess { responseBody ->
-                    responseBody.byteStream().use { inputStream ->
-                        val zis = java.util.zip.ZipInputStream(inputStream)
-                        var jsonString = ""
-                        var entry = zis.nextEntry
-                        while (entry != null) {
-                            if (entry.name.endsWith(".json")) {
-                                jsonString = zis.bufferedReader().use { it.readText() }
-                                break
+                withContext(Dispatchers.IO) {
+                    hydrusRepository.getFile(fileId).onSuccess { responseBody ->
+                        responseBody.byteStream().use { inputStream ->
+                            val zis = java.util.zip.ZipInputStream(inputStream)
+                            var jsonString = ""
+                            var entry = zis.nextEntry
+                            while (entry != null) {
+                                if (entry.name.endsWith(".json")) {
+                                    jsonString = zis.bufferedReader().use { it.readText() }
+                                    break
+                                }
+                                entry = zis.nextEntry
                             }
-                            entry = zis.nextEntry
+                            zis.close()
+                            if (jsonString.isNotEmpty()) wikiRepository.restoreWikiFromJson(jsonString, merge)
                         }
-                        zis.close()
-                        if (jsonString.isNotEmpty()) wikiRepository.restoreWikiFromJson(jsonString, merge)
+                    }.onFailure { e ->
+                        e.printStackTrace()
                     }
-                }.onFailure { e ->
-                    e.printStackTrace()
                 }
             } catch (e: Exception) {
                 e.printStackTrace()

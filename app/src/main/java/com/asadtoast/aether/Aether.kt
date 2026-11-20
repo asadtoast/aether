@@ -5,9 +5,11 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 import org.koin.android.ext.koin.androidContext
+import org.koin.android.ext.android.get
 import org.koin.core.context.startKoin
 import com.asadtoast.aether.di.appModule
 
@@ -22,10 +24,7 @@ class Aether : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
-        val okHttpClient = OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .build()
+        val okHttpClient: OkHttpClient = get()
 
         return ImageLoader.Builder(this)
             .okHttpClient(okHttpClient)
@@ -36,6 +35,18 @@ class Aether : Application(), ImageLoaderFactory {
                     add(GifDecoder.Factory())
                 }
             }
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("coil_thumbnails"))
+                    .maxSizeBytes(150L * 1024 * 1024)
+                    .build()
+            }
+            .crossfade(true)
             .build()
     }
 }

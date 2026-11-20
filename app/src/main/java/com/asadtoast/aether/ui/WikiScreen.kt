@@ -98,11 +98,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import coil.compose.SubcomposeAsyncImage
+import com.asadtoast.aether.data.SettingsManager
 import com.asadtoast.aether.data.TagWikiEntity
 import com.asadtoast.aether.data.WikiReference
 import com.asadtoast.aether.ui.theme.getNamespaceColor
 import com.asadtoast.aether.utils.formatDuration
 import com.asadtoast.aether.viewmodel.WikiViewModel
+import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -125,7 +127,7 @@ fun FullScreenEditDialog(
 
     val context = LocalContext.current
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
-    val settingsManager = remember { com.asadtoast.aether.data.SettingsManager(context) }
+    val settingsManager: SettingsManager = koinInject()
     val isPrivacyKeyboardEnabled by settingsManager.privacyKeyboardFlow.collectAsState(initial = true)
 
     androidx.compose.ui.window.Dialog(
@@ -508,7 +510,7 @@ fun WikiScreen(
         previousBackupState = isBackupProcessing
     }
 
-    val settingsManager = remember { com.asadtoast.aether.data.SettingsManager(context) }
+    val settingsManager: SettingsManager = koinInject()
     val isPrivacyKeyboardEnabled by settingsManager.privacyKeyboardFlow.collectAsState(initial = true)
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 

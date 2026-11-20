@@ -48,8 +48,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import com.asadtoast.aether.data.SettingsManager
 import com.asadtoast.aether.ui.components.FileMetadataOverlay
 import com.asadtoast.aether.viewmodel.AetherViewModel
+import org.koin.compose.koinInject
 
 @Composable
 fun ReviewScreen(
@@ -77,7 +79,7 @@ fun ReviewScreen(
 
     //file loader (for massive files)
     val context = LocalContext.current
-    val settingsManager = remember { com.asadtoast.aether.data.SettingsManager(context) }
+    val settingsManager: SettingsManager = koinInject()
     val apiKey by settingsManager.apiKeyFlow.collectAsState(initial = "")
 
     // Media states

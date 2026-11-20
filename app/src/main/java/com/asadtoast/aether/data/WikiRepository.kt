@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @JsonClass(generateAdapter = true)
@@ -63,21 +64,23 @@ class WikiRepository(context: Context, private val settingsManager: SettingsMana
     }
 
     private suspend fun loadWiki() = mutex.withLock {
-        if (file.exists()) {
-            try {
-                val json = file.readText()
-                val backup = backupAdapter.fromJson(json) ?: TagWikiBackup(emptyList())
-                _allWikiEntries.value = backup.wikiEntries
-                _mutedTags.value = backup.mutedTags.toSet()
-            } catch (_: Exception) {
-                _allWikiEntries.value = emptyList()
-                _mutedTags.value = emptySet()
+        withContext(Dispatchers.IO) {
+            if (file.exists()) {
+                try {
+                    val json = file.readText()
+                    val backup = backupAdapter.fromJson(json) ?: TagWikiBackup(emptyList())
+                    _allWikiEntries.value = backup.wikiEntries.sortedBy { it.tagName }
+                    _mutedTags.value = backup.mutedTags.toSet()
+                } catch (_: Exception) {
+                    _allWikiEntries.value = emptyList()
+                    _mutedTags.value = emptySet()
+                }
             }
         }
     }
 
     suspend fun saveWikiEntry(tagName: String, description: String, aliases: List<String>, references: List<WikiReference>, count: Long) {
-        val currentDomain = settingsManager.tagDomainFlow.first()
+        val currentDomain = settingsManager.currentTagDomain.ifBlank { settingsManager.tagDomainFlow.first() }
         val newEntry = TagWikiEntity(
             tagName = tagName.lowercase().trim(),
             domain = currentDomain,
@@ -97,7 +100,7 @@ class WikiRepository(context: Context, private val settingsManager: SettingsMana
     }
 
     suspend fun deleteWikiEntry(tagName: String) {
-        val currentDomain = settingsManager.tagDomainFlow.first()
+        val currentDomain = settingsManager.currentTagDomain.ifBlank { settingsManager.tagDomainFlow.first() }
         mutex.withLock {
             val currentList = _allWikiEntries.value.toMutableList()
             currentList.removeAll { it.tagName == tagName && it.domain == currentDomain }
@@ -124,7 +127,7 @@ class WikiRepository(context: Context, private val settingsManager: SettingsMana
     }
 
     suspend fun syncTagsFromServer(rawApiTags: List<TagSuggestion>) {
-        val currentDomain = settingsManager.tagDomainFlow.first()
+        val currentDomain = settingsManager.currentTagDomain.ifBlank { settingsManager.tagDomainFlow.first() }
         val apiTags = rawApiTags.distinctBy { it.value }
         val incomingTagsMap = apiTags.associateBy { it.value }
 
@@ -158,7 +161,7 @@ class WikiRepository(context: Context, private val settingsManager: SettingsMana
                 }
             }
 
-            val existingNamesInDomain = currentList.filter { it.domain == currentDomain }.map { it.tagName }.toSet()
+            val existingNamesInDomain = currentList.asSequence().filter { it.domain == currentDomain }.map { it.tagName }.toSet()
             for (apiTag in apiTags) {
                 if (!existingNamesInDomain.contains(apiTag.value)) {
                     val defaultAliases = if (apiTag.value.startsWith("system:")) {
@@ -186,29 +189,29 @@ class WikiRepository(context: Context, private val settingsManager: SettingsMana
 
     suspend fun restoreWikiFromJson(json: String, merge: Boolean): Boolean {
         return try {
-            val importedBackup = backupAdapter.fromJson(json) ?: return false
+            val importedBackup = withContext(Dispatchers.Default) { backupAdapter.fromJson(json) } ?: return false
 
             mutex.withLock {
-                val currentList = if (merge) _allWikiEntries.value.toMutableList() else mutableListOf()
                 val currentMuted = if (merge) _mutedTags.value.toMutableSet() else mutableSetOf()
+                currentMuted.addAll(importedBackup.mutedTags)
 
-                if (merge) {
-                    importedBackup.wikiEntries.forEach { newEntry ->
-                        val existingIndex = currentList.indexOfFirst { it.tagName == newEntry.tagName && it.domain == newEntry.domain }
-                        if (existingIndex != -1) {
-                            currentList[existingIndex] = newEntry.copy(count = currentList[existingIndex].count)
+                val finalList = if (merge) {
+                    val mapByKey = _allWikiEntries.value.associateBy { it.domain to it.tagName }.toMutableMap()
+                    for (newEntry in importedBackup.wikiEntries) {
+                        val key = newEntry.domain to newEntry.tagName
+                        val existing = mapByKey[key]
+                        if (existing != null) {
+                            mapByKey[key] = newEntry.copy(count = existing.count)
                         } else {
-                            currentList.add(newEntry.copy(count = 0L))
+                            mapByKey[key] = newEntry.copy(count = 0L)
                         }
                     }
-                    currentMuted.addAll(importedBackup.mutedTags)
+                    mapByKey.values.sortedBy { it.tagName }
                 } else {
-                    currentList.addAll(importedBackup.wikiEntries.map { it.copy(count = 0L) })
-                    currentMuted.addAll(importedBackup.mutedTags)
+                    importedBackup.wikiEntries.map { it.copy(count = 0L) }.sortedBy { it.tagName }
                 }
 
-                currentList.sortBy { it.tagName }
-                updateStateAndSaveUnsafe(entries = currentList, muted = currentMuted)
+                updateStateAndSaveUnsafe(entries = finalList, muted = currentMuted)
             }
             true
         } catch (_: Exception) {
@@ -217,21 +220,22 @@ class WikiRepository(context: Context, private val settingsManager: SettingsMana
     }
 
     suspend fun updateExistingTagCounts(apiTags: List<TagSuggestion>) {
-        val currentDomain = settingsManager.tagDomainFlow.first()
+        if (apiTags.isEmpty()) return
+        val currentDomain = settingsManager.currentTagDomain.ifBlank { settingsManager.tagDomainFlow.first() }
+        val apiMap = apiTags.associateBy { it.value }
+
         mutex.withLock {
             val currentList = _allWikiEntries.value.toMutableList()
             var changed = false
 
-            for (apiTag in apiTags) {
-                val existingIndex = currentList.indexOfFirst { it.tagName == apiTag.value && it.domain == currentDomain }
-                if (existingIndex != -1) {
-                    val existing = currentList[existingIndex]
-                    val newCount = apiTag.count.toLong()
-
-                    if (existing.count != newCount) {
-                        currentList[existingIndex] = existing.copy(count = newCount)
-                        changed = true
-                    }
+            for (i in currentList.indices) {
+                val existing = currentList[i]
+                if (existing.domain != currentDomain) continue
+                val apiTag = apiMap[existing.tagName] ?: continue
+                val newCount = apiTag.count.toLong()
+                if (existing.count != newCount) {
+                    currentList[i] = existing.copy(count = newCount)
+                    changed = true
                 }
             }
 
@@ -241,14 +245,16 @@ class WikiRepository(context: Context, private val settingsManager: SettingsMana
         }
     }
 
-    private fun updateStateAndSaveUnsafe(
+    private suspend fun updateStateAndSaveUnsafe(
         entries: List<TagWikiEntity> = _allWikiEntries.value,
         muted: Set<String> = _mutedTags.value
     ) {
         _allWikiEntries.value = entries
         _mutedTags.value = muted
 
-        val backup = TagWikiBackup(wikiEntries = entries, mutedTags = muted.toList())
-        file.writeText(backupAdapter.toJson(backup))
+        withContext(Dispatchers.IO) {
+            val backup = TagWikiBackup(wikiEntries = entries, mutedTags = muted.toList())
+            file.writeText(backupAdapter.toJson(backup))
+        }
     }
 }

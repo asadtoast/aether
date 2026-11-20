@@ -60,7 +60,7 @@ import androidx.navigation.NavController
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.asadtoast.aether.data.FileMetadata
@@ -118,8 +118,6 @@ fun GalleryScreen(
     var showTagDialog by remember { mutableStateOf(false) }
     var tagsInputState by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     var isDeleteAction by remember { mutableStateOf(false) }
-    var autocompleteQuery by remember { mutableStateOf<String?>(null) }
-    var cursorPosition by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         viewModel.uiEvents.collect { event ->
@@ -202,7 +200,6 @@ fun GalleryScreen(
             onDismissRequest = {
                 showTagDialog = false
                 tagsInputState = androidx.compose.ui.text.input.TextFieldValue("")
-                autocompleteQuery = null
                 dialogTagSuggestions = emptyList()
             },
             title = { Text("Edit Tags in Batch") },
@@ -288,7 +285,6 @@ fun GalleryScreen(
                         }
                         showTagDialog = false
                         tagsInputState = androidx.compose.ui.text.input.TextFieldValue("")
-                        autocompleteQuery = null
                         dialogTagSuggestions = emptyList()
                         isSelectionMode = false
                     }
@@ -300,7 +296,6 @@ fun GalleryScreen(
                 TextButton(onClick = {
                     showTagDialog = false
                     tagsInputState = androidx.compose.ui.text.input.TextFieldValue("")
-                    autocompleteQuery = null
                     dialogTagSuggestions = emptyList()
                 }) {
                     Text("Cancel", color = Color.Red)
@@ -582,6 +577,7 @@ fun GalleryGridItem(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
+            .background(Color(0xFF121212))
             .combinedClickable(onClick = onSelect, onLongClick = onLongSelect)
     ) {
         if (isPdf || isPsd) {
@@ -606,21 +602,21 @@ fun GalleryGridItem(
                 )
             }
         } else {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+            val context = LocalContext.current
+            val imageRequest = remember(image.thumbnailUrl, context) {
+                ImageRequest.Builder(context)
                     .data(image.thumbnailUrl)
                     .crossfade(true)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .memoryCachePolicy(CachePolicy.ENABLED)
-                    .build(),
+                    .build()
+            }
+
+            AsyncImage(
+                model = imageRequest,
                 contentDescription = "Thumbnail",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                loading = {
-                    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF121212)), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Color.White.copy(alpha = 0.25f), strokeWidth = 1.5.dp, modifier = Modifier.size(22.dp))
-                    }
-                }
+                modifier = Modifier.fillMaxSize()
             )
             if (image.duration != null && image.duration > 0.0) {
                 Text(

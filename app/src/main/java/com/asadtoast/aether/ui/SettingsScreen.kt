@@ -60,6 +60,7 @@ fun SettingsScreen(
 ) {
     // read data to autofill fields
     val currentIp by settingsManager.serverIpFlow.collectAsState(initial = "127.0.0.1")
+    val currentPort by settingsManager.serverPortFlow.collectAsState(initial = "45869")
     val currentApiKey by settingsManager.apiKeyFlow.collectAsState(initial = "")
     val currentFileDomain by settingsManager.fileDomainFlow.collectAsState(initial = "my files")
     val currentTagDomain by settingsManager.tagDomainFlow.collectAsState(initial = "my tags")
@@ -90,7 +91,7 @@ fun SettingsScreen(
     var maxHammingState by remember(currentMaxHamming) { mutableFloatStateOf(currentMaxHamming.toFloat()) }
 
     var ipInput by remember(currentIp) { mutableStateOf(currentIp.ifEmpty { "127.0.0.1" }) }
-    var portInput by remember { mutableStateOf("45869") }
+    var portInput by remember(currentPort) { mutableStateOf(currentPort.ifEmpty { "45869" }) }
     var apiKeyInput by remember(currentApiKey) { mutableStateOf(currentApiKey) }
     var fileDomainInput by remember(currentFileDomain) { mutableStateOf(currentFileDomain) }
     var tagDomainInput by remember(currentTagDomain) { mutableStateOf(currentTagDomain) }

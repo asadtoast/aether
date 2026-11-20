@@ -47,6 +47,7 @@ import com.asadtoast.aether.data.SettingsManager
 import com.asadtoast.aether.ui.components.FileMetadataOverlay
 import com.asadtoast.aether.viewmodel.GroupDuplicateUiState
 import com.asadtoast.aether.viewmodel.GroupDuplicateViewModel
+import org.koin.compose.koinInject
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalFoundationApi::class, UnstableApi::class)
@@ -57,7 +58,7 @@ fun GroupDuplicateProcessingScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
-    val settingsManager = remember { SettingsManager(context) }
+    val settingsManager: SettingsManager = koinInject()
     val serverIp = settingsManager.serverIpFlow.collectAsState(initial = "").value
     val port = settingsManager.serverPortFlow.collectAsState(initial = "45869").value
     val apiKey = settingsManager.apiKeyFlow.collectAsState(initial = "").value
@@ -131,6 +132,7 @@ fun GroupDuplicateProcessingScreen(
 
                 LaunchedEffect(group) {
                     currentIndex = 0
+                    isProcessing = false
                 }
 
                 Text(

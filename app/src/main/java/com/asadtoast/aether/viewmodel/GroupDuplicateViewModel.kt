@@ -14,6 +14,10 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withContext
 
 sealed class GroupDuplicateUiState {
     object Loading : GroupDuplicateUiState()
@@ -66,50 +70,51 @@ class GroupDuplicateViewModel(
 
                 val pairs = response?.potential_duplicate_pairs ?: emptyList()
 
-                // clustering algorithm
-                val adjList = mutableMapOf<String, MutableSet<String>>()
-                for (pair in pairs) {
-                    if (pair.size >= 2) {
-                        val hashA = pair[0]
-                        val hashB = pair[1]
-                        adjList.getOrPut(hashA) { mutableSetOf() }.add(hashB)
-                        adjList.getOrPut(hashB) { mutableSetOf() }.add(hashA)
+                allGroups = withContext(Dispatchers.Default) {
+                    // clustering algorithm
+                    val adjList = mutableMapOf<String, MutableSet<String>>()
+                    for (pair in pairs) {
+                        if (pair.size >= 2) {
+                            val hashA = pair[0]
+                            val hashB = pair[1]
+                            adjList.getOrPut(hashA) { mutableSetOf() }.add(hashB)
+                            adjList.getOrPut(hashB) { mutableSetOf() }.add(hashA)
+                        }
                     }
-                }
 
-                val visited = mutableSetOf<String>()
-                val computedGroups = mutableListOf<List<String>>()
+                    val visited = mutableSetOf<String>()
+                    val computedGroups = mutableListOf<List<String>>()
 
-                for (node in adjList.keys) {
-                    if (node !in visited) {
-                        val group = mutableListOf<String>()
-                        val queue = ArrayDeque<String>()
-                        queue.add(node)
-                        visited.add(node)
+                    for (node in adjList.keys) {
+                        if (node !in visited) {
+                            val group = mutableListOf<String>()
+                            val queue = ArrayDeque<String>()
+                            queue.add(node)
+                            visited.add(node)
 
-                        while (queue.isNotEmpty()) {
-                            val curr = queue.removeFirst()
-                            group.add(curr)
-                            for (neighbor in adjList[curr] ?: emptySet()) {
-                                if (neighbor !in visited) {
-                                    visited.add(neighbor)
-                                    queue.add(neighbor)
+                            while (queue.isNotEmpty()) {
+                                val curr = queue.removeFirst()
+                                group.add(curr)
+                                for (neighbor in adjList[curr] ?: emptySet()) {
+                                    if (neighbor !in visited) {
+                                        visited.add(neighbor)
+                                        queue.add(neighbor)
+                                    }
+                                }
+                            }
+
+                            // only if more than 2 present
+                            if (group.size > 2) {
+                                val groupSet = group.toSet()
+                                if (!seenGroups.contains(groupSet)) {
+                                    computedGroups.add(group)
+                                    seenGroups.add(groupSet)
                                 }
                             }
                         }
-
-                        // only if more than 2 present
-                        if (group.size > 2) {
-                            val groupSet = group.toSet()
-                            if (!seenGroups.contains(groupSet)) {
-                                computedGroups.add(group)
-                                seenGroups.add(groupSet)
-                            }
-                        }
                     }
+                    computedGroups
                 }
-
-                allGroups = computedGroups
 
                 if (allGroups.isEmpty()) {
                     _uiState.value = GroupDuplicateUiState.Empty
@@ -252,9 +257,9 @@ class GroupDuplicateViewModel(
             try {
                 val currentState = _uiState.value
                 if (currentState is GroupDuplicateUiState.Success) {
-                    currentState.currentGroupMetadata.forEach { file ->
-                        repository.trashFile(file.file_id)
-                    }
+                    currentState.currentGroupMetadata.map { file ->
+                        async { repository.trashFile(file.file_id) }
+                    }.awaitAll()
                     nextGroup()
                 }
             } catch (e: Exception) {

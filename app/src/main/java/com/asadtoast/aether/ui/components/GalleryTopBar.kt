@@ -213,7 +213,7 @@ fun GalleryTopBar(
                     onClick = {
                         if (selectedUris.isNotEmpty()) {
                             viewModel.uploadFiles(
-                                context = context,
+                                context = context.applicationContext,
                                 uris = selectedUris,
                                 deleteAfterUpload = deleteAfterUpload,
                                 forceReupload = forceReupload,

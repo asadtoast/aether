@@ -20,24 +20,28 @@ class HydrusRepository(private val settingsManager: SettingsManager) {
         }
     }
 
-    private suspend fun getApi(): HydrusApiService {
+    private fun getApi(): HydrusApiService {
         return HydrusNetwork.getApi(
-            settingsManager.serverIpFlow.first(),
-            settingsManager.serverPortFlow.first()
+            settingsManager.currentServerIp,
+            settingsManager.currentServerPort
         )
     }
 
     private suspend fun getApiKey(): String {
-        return settingsManager.apiKeyFlow.first()
+        return settingsManager.currentApiKey.ifBlank { settingsManager.apiKeyFlow.first() }
+    }
+
+    private fun getFileDomain(): String {
+        return settingsManager.currentFileDomain.ifBlank { "my files" }
     }
 
     suspend fun getTagDomain(): String {
-        return settingsManager.tagDomainFlow.first().ifBlank { "my tags" }
+        return settingsManager.currentTagDomain.ifBlank { "my tags" }
     }
 
     suspend fun getFileUrl(fileId: Long, isThumbnail: Boolean = false): String {
-        val ip = settingsManager.serverIpFlow.first()
-        val port = settingsManager.serverPortFlow.first()
+        val ip = settingsManager.currentServerIp
+        val port = settingsManager.currentServerPort
         val endpoint = if (isThumbnail) "get_files/thumbnail" else "get_files/file"
         return "http://$ip:$port/$endpoint?file_id=$fileId"
     }
@@ -63,8 +67,8 @@ class HydrusRepository(private val settingsManager: SettingsManager) {
         tags: List<String>, sortType: Int? = null, sortAsc: Boolean? = null, service: String? = null
     ) = safeApiCall {
         val tagsJson = org.json.JSONArray(tags).toString()
-        val fileDomain = service ?: settingsManager.fileDomainFlow.first()
-        val tagDomain = settingsManager.tagDomainFlow.first()
+        val fileDomain = service ?: getFileDomain()
+        val tagDomain = getTagDomain()
         getApi().searchFiles(getApiKey(), tagsJson, sortType, sortAsc, fileDomain, tagDomain)
     }
     suspend fun getFileMetadata(
@@ -86,7 +90,7 @@ class HydrusRepository(private val settingsManager: SettingsManager) {
     }
 
     suspend fun addFile(file: RequestBody, fileDomainOverride: String? = null) = safeApiCall {
-        val fileServiceName = fileDomainOverride ?: settingsManager.fileDomainFlow.first()
+        val fileServiceName = fileDomainOverride ?: getFileDomain()
         val api = getApi()
         val apiKey = getApiKey()
         val response = api.addFile(apiKey, fileServiceName, file)
@@ -106,7 +110,7 @@ class HydrusRepository(private val settingsManager: SettingsManager) {
     }
 
     suspend fun addTags(request: AddTagsRequest) = safeApiCall {
-        val tagDomain = settingsManager.tagDomainFlow.first().ifBlank { "my tags" }
+        val tagDomain = getTagDomain()
 
         val updatedTags = request.service_names_to_tags?.let {
             mapOf(tagDomain to it.values.flatten())
@@ -130,19 +134,19 @@ class HydrusRepository(private val settingsManager: SettingsManager) {
     }
 
     suspend fun searchTags(search: String, tagServiceName: String? = null) = safeApiCall {
-        val domain = tagServiceName ?: settingsManager.tagDomainFlow.first()
+        val domain = tagServiceName ?: getTagDomain()
         val response = getApi().searchTags(getApiKey(), search, domain)
         if (response.isSuccessful) response.body() else throw Exception("Tag search failed: ${response.code()}")
     }
 
     suspend fun getPotentialPairs(maxHammingDistance: Int? = null) = safeApiCall {
-        val searchDomain = settingsManager.fileDomainFlow.first()
+        val searchDomain = getFileDomain()
         val response = getApi().getPotentialPairs(getApiKey(), searchDomain = searchDomain, maxHammingDistance = maxHammingDistance)
         if (response.isSuccessful) response.body() else throw Exception("Pairs fetch failed: ${response.code()}")
     }
 
     suspend fun getPotentialPairsCount(maxHammingDistance: Int? = null) = safeApiCall {
-        val searchDomain = settingsManager.fileDomainFlow.first()
+        val searchDomain = getFileDomain()
         val response = getApi().getPotentialsCount(getApiKey(), searchDomain = searchDomain, maxHammingDistance = maxHammingDistance)
         if (response.isSuccessful) response.body() else throw Exception("Pairs count fetch failed: ${response.code()}")
     }
@@ -160,7 +164,7 @@ class HydrusRepository(private val settingsManager: SettingsManager) {
 
     // file actions (single and batch)
     private suspend fun performFileAction(fileId: Long?, hash: String?, fileDomainOverride: String? = null, action: suspend (HydrusApiService, HydrusApiService.FileActionRequest) -> Unit) = safeApiCall {
-        val fileDomain = fileDomainOverride ?: settingsManager.fileDomainFlow.first()
+        val fileDomain = fileDomainOverride ?: getFileDomain()
         val request = HydrusApiService.FileActionRequest(
             file_id = fileId,
             hash = hash,

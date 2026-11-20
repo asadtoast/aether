@@ -1,6 +1,5 @@
 package com.asadtoast.aether
 
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -13,7 +12,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.NavHost
@@ -25,12 +23,6 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import coil.ImageLoader
-import coil.compose.LocalImageLoader
-import coil.decode.GifDecoder
-import coil.decode.ImageDecoderDecoder
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
 import com.asadtoast.aether.data.SettingsManager
 import com.asadtoast.aether.ui.DuplicateProcessingScreen
 import com.asadtoast.aether.ui.FullScreenViewer
@@ -54,7 +46,6 @@ sealed class OverlayScreen {
     data class WikiSingleViewer(val fileMetadata: com.asadtoast.aether.data.FileMetadata) : OverlayScreen()
 }
 
-@Suppress("DEPRECATION")
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,52 +87,7 @@ class MainActivity : ComponentActivity() {
             val navController = rememberNavController()
             val startDest = if (savedIp!!.isEmpty() || savedApiKey!!.isEmpty()) "settings" else "gallery"
 
-            val okHttpClient = remember(currentApiKey) {
-                okhttp3.OkHttpClient.Builder()
-                    .connectTimeout(10, TimeUnit.SECONDS)
-                    .readTimeout(15, TimeUnit.SECONDS)
-                    .addInterceptor { chain ->
-                        val request = chain.request().newBuilder()
-                            .apply {
-                                // use header only if key is present
-                                if (currentApiKey.isNotEmpty()) {
-                                    addHeader("Hydrus-Client-API-Access-Key", currentApiKey)
-                                }
-                            }
-                            .build()
-                        chain.proceed(request)
-                    }
-                    .build()
-            }
-
-            val optimizedImageLoader = remember(currentApiKey) {
-                ImageLoader.Builder(context)
-                    .okHttpClient(okHttpClient)
-                    .components {
-                        if (Build.VERSION.SDK_INT >= 28) {
-                            add(ImageDecoderDecoder.Factory())
-                        } else {
-                            add(GifDecoder.Factory())
-                        }
-                    }
-                    .memoryCache {
-                        MemoryCache.Builder(context)
-                            .maxSizePercent(0.15)
-                            .build()
-                    }
-                    .diskCache {
-                        DiskCache.Builder()
-                            .directory(context.cacheDir.resolve("coil_thumbnails"))
-                            .maxSizeBytes(100L * 1024 * 1024)
-                            .build()
-                    }
-                    .crossfade(true)
-                    .respectCacheHeaders(false)
-                    .build()
-            }
-
             CompositionLocalProvider(
-                LocalImageLoader provides optimizedImageLoader,
                 LocalApiKey provides currentApiKey
             ) {
                 HydrusClientTheme(darkTheme = isDarkMode) {
@@ -150,7 +96,6 @@ class MainActivity : ComponentActivity() {
                         color = MaterialTheme.colorScheme.background
                     ) {
                         val overlayStack = remember { androidx.compose.runtime.mutableStateListOf<OverlayScreen>() }
-                        val coroutineScope = rememberCoroutineScope()
                         val mutedTags by wikiViewModel.mutedTags.collectAsState(initial = emptySet())
 
                         BackHandler(enabled = overlayStack.isNotEmpty()) {

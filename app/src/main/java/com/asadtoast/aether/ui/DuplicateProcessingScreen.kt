@@ -27,10 +27,12 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.asadtoast.aether.data.SettingsManager
 import com.asadtoast.aether.ui.components.FileMetadataOverlay
 import com.asadtoast.aether.utils.ExoPlayerPool
 import com.asadtoast.aether.viewmodel.DuplicateViewModel
 import com.asadtoast.aether.viewmodel.DuplicateAction
+import org.koin.compose.koinInject
 
 @Composable
 fun DuplicateProcessingScreen(
@@ -43,7 +45,7 @@ fun DuplicateProcessingScreen(
     val currentPair = duplicatePairs.firstOrNull()
 
     val context = LocalContext.current
-    val settingsManager = remember { com.asadtoast.aether.data.SettingsManager(context) }
+    val settingsManager: SettingsManager = koinInject()
     val apiKey by settingsManager.apiKeyFlow.collectAsState(initial = "")
     val serverIp by settingsManager.serverIpFlow.collectAsState(initial = "")
     val port by settingsManager.serverPortFlow.collectAsState(initial = "")

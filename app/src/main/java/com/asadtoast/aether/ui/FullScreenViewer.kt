@@ -1586,26 +1586,28 @@ fun AdvancedTagsSection(
     val sequenceNamespaces by viewModel.sequenceNamespaces.collectAsState()
     val pageNamespace by viewModel.pageNamespace.collectAsState()
 
-    val rawTags = tagsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-    val cleanPageNs = pageNamespace.trim().removeSuffix(":").lowercase().ifEmpty { "page" }
-    val cleanSeqNs = sequenceNamespaces.map { it.trim().removeSuffix(":").lowercase() }.toSet() +
-            setOf("comic", "manga", "doujinshi", "pool", "set")
+    val groupedTags = remember(tagsText, sequenceNamespaces, pageNamespace) {
+        val rawTags = tagsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val cleanPageNs = pageNamespace.trim().removeSuffix(":").lowercase().ifEmpty { "page" }
+        val cleanSeqNs = sequenceNamespaces.map { it.trim().removeSuffix(":").lowercase() }.toSet() +
+                setOf("comic", "manga", "doujinshi", "pool", "set")
 
-    fun getNamespacePriority(ns: String): Int = when (ns) {
-        "creator", "artist", "studio" -> 10
-        "series", "copyright" -> 20
-        in cleanSeqNs -> 25
-        "character", "person" -> 30
-        "general" -> 40
-        "meta" -> 80
-        cleanPageNs, "page" -> 90
-        "system" -> 100
-        else -> 50
+        fun getNamespacePriority(ns: String): Int = when (ns) {
+            "creator", "artist", "studio" -> 10
+            "series", "copyright" -> 20
+            in cleanSeqNs -> 25
+            "character", "person" -> 30
+            "general" -> 40
+            "meta" -> 80
+            cleanPageNs, "page" -> 90
+            "system" -> 100
+            else -> 50
+        }
+
+        rawTags.groupBy { tag ->
+            if (tag.contains(":")) tag.substringBefore(":").lowercase() else "general"
+        }.toSortedMap(compareBy<String> { getNamespacePriority(it) }.thenBy { it })
     }
-
-    val groupedTags = rawTags.groupBy { tag ->
-        if (tag.contains(":")) tag.substringBefore(":").lowercase() else "general"
-    }.toSortedMap(compareBy<String> { getNamespacePriority(it) }.thenBy { it })
 
     if (groupedTags.isEmpty()) {
         Text("No tags", color = Color.Gray, modifier = Modifier.padding(vertical = 8.dp))

@@ -77,7 +77,8 @@ data class GalleryUiState(
 class AetherViewModel(
     private val wikiRepo: WikiRepository,
     private val settingsManager: SettingsManager,
-    private val hydrusRepository: HydrusRepository
+    private val hydrusRepository: HydrusRepository,
+    private val booruRepository: com.asadtoast.aether.data.BooruRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(GalleryUiState())
@@ -88,13 +89,14 @@ class AetherViewModel(
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val pagedImages: Flow<PagingData<FileMetadata>> = _searchTrigger
         .flatMapLatest {
-            if (currentActiveIds.isEmpty()) {
+            val snapshotIds = currentActiveIds
+            if (snapshotIds.isEmpty()) {
                 flowOf(PagingData.empty<FileMetadata>())
             } else {
                 val pagerFlow = Pager(
                     config = PagingConfig(pageSize = 30, enablePlaceholders = false),
                     pagingSourceFactory = {
-                        HydrusPagingSource(hydrusRepository, currentActiveIds.toList()).also { currentPagingSource = it }
+                        HydrusPagingSource(hydrusRepository, currentActiveIds).also { currentPagingSource = it }
                     }
                 ).flow
 
@@ -121,7 +123,8 @@ class AetherViewModel(
         }
         .cachedIn(viewModelScope)
     private var currentPagingSource: HydrusPagingSource? = null
-    private var currentActiveIds = mutableListOf<Long>()
+    @Volatile
+    private var currentActiveIds: List<Long> = emptyList()
     private var hasModifications = false
 
 
@@ -248,7 +251,7 @@ class AetherViewModel(
     ) {
         if (tagsText.isBlank() && !isTrash) {
             lastSearchQuery = ""
-            currentActiveIds.clear()
+            currentActiveIds = emptyList()
             _searchTrigger.value += 1
             _uiState.update { it.copy(isLoading = false, totalFilesCount = 0, searchQuery = tagsText, sortType = sortType, isAscending = sortAscending, isTrashMode = false) }
             galleryJob?.cancel()
@@ -257,7 +260,7 @@ class AetherViewModel(
         galleryJob?.cancel()
         _uiState.update { it.copy(isLoading = true, searchQuery = tagsText, sortType = sortType, isAscending = sortAscending, isTrashMode = isTrash) }
 
-        currentActiveIds.clear()
+        currentActiveIds = emptyList()
         _searchTrigger.value += 1
 
         if (tagsText.isNotEmpty()) {
@@ -298,7 +301,7 @@ class AetherViewModel(
                 if (searchResponse.isSuccess) {
                     val response = searchResponse.getOrNull()!!
                     val fetchedIds = response.file_ids
-                    currentActiveIds = fetchedIds.toMutableList()
+                    currentActiveIds = fetchedIds
                     _uiState.update { it.copy(totalFilesCount = currentActiveIds.size) }
 
                     if (currentActiveIds.isNotEmpty()) {
@@ -459,8 +462,11 @@ class AetherViewModel(
         } else {
             _currentAlternates.update { list -> list.filterNot { it.id == fileId } }
         }
-        val wasRemoved = currentActiveIds.remove(fileId)
+        val oldIds = currentActiveIds
+        val newIds = oldIds.filterNot { it == fileId }
+        val wasRemoved = newIds.size != oldIds.size
         if (wasRemoved) {
+            currentActiveIds = newIds
             if (currentActiveIds.isEmpty()) onEmptyList()
             if (!_uiState.value.isReviewMode) {
                 _uiState.update { it.copy(totalFilesCount = currentActiveIds.size) }
@@ -634,9 +640,7 @@ class AetherViewModel(
         val index = list.binarySearchBy(tagName) { it.tagName }
 
         return if (index >= 0) {
-            when (val countValue = list[index].count) {
-                else -> countValue.toInt()
-            }
+            list[index].count.toInt()
         } else {
             0
         }
@@ -668,8 +672,9 @@ class AetherViewModel(
                             async { hydrusRepository.trashFile(fileId = id) }
                         }.awaitAll()
 
+                        val batchSet = batch.toHashSet()
                         withContext(Dispatchers.Main) {
-                            currentActiveIds.removeAll(batch)
+                            currentActiveIds = currentActiveIds.filterNot { it in batchSet }
                             hasModifications = true
                             _uiState.update { it.copy(batchProgress = it.batchProgress + batch.size) }
                         }
@@ -696,6 +701,7 @@ class AetherViewModel(
 
     fun archiveMultipleFiles(fileIds: Set<Long>, skipRefresh: Boolean = false) {
         if (fileIds.isEmpty()) return
+        val wasTrashMode = _uiState.value.isTrashMode
 
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessingBatch = true, batchOperationMessage = "Processing", batchTotal = fileIds.size, batchProgress = 0) }
@@ -705,12 +711,15 @@ class AetherViewModel(
                     fileIds.chunked(50).forEach { batch ->
                         batch.map { id ->
                             async {
-                                hydrusRepository.restoreFile(fileId = id)
+                                if (wasTrashMode) {
+                                    hydrusRepository.restoreFile(fileId = id)
+                                }
                                 hydrusRepository.archiveFile(fileId = id)
                             }
                         }.awaitAll()
+                        val batchSet = batch.toHashSet()
                         withContext(Dispatchers.Main) {
-                            currentActiveIds.removeAll(batch)
+                            currentActiveIds = currentActiveIds.filterNot { it in batchSet }
                             hasModifications = true
                             _uiState.update { it.copy(batchProgress = it.batchProgress + batch.size) }
                         }
@@ -737,6 +746,7 @@ class AetherViewModel(
 
     fun inboxMultipleFiles(fileIds: Set<Long>, skipRefresh: Boolean = false) {
         if (fileIds.isEmpty()) return
+        val wasTrashMode = _uiState.value.isTrashMode
 
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessingBatch = true, batchOperationMessage = "Processing", batchTotal = fileIds.size, batchProgress = 0) }
@@ -746,12 +756,15 @@ class AetherViewModel(
                     fileIds.chunked(50).forEach { batch ->
                         batch.map { id ->
                             async {
-                                hydrusRepository.restoreFile(fileId = id)
+                                if (wasTrashMode) {
+                                    hydrusRepository.restoreFile(fileId = id)
+                                }
                                 hydrusRepository.unarchiveFile(fileId = id)
                             }
                         }.awaitAll()
+                        val batchSet = batch.toHashSet()
                         withContext(Dispatchers.Main) {
-                            currentActiveIds.removeAll(batch)
+                            currentActiveIds = currentActiveIds.filterNot { it in batchSet }
                             hasModifications = true
                             _uiState.update { it.copy(batchProgress = it.batchProgress + batch.size) }
                         }
@@ -885,8 +898,6 @@ class AetherViewModel(
 
 
     // booru scraper state and repository
-    private val booruRepository = com.asadtoast.aether.data.BooruRepository()
-
     private val _booruScrapeState = MutableStateFlow<BooruScrapeState>(BooruScrapeState.Idle)
     val booruScrapeState = _booruScrapeState.asStateFlow()
 
@@ -1128,18 +1139,6 @@ class AetherViewModel(
     }
 
     // new functions to fix the recursive alternate thumbnail to file display
-    fun viewAlternate(hash: String) {
-        val cached = _currentAlternates.value.firstOrNull { it.hash == hash }
-        if (cached != null) {
-            setViewingAlternate(cached)
-            return
-        }
-        viewModelScope.launch {
-            val metadataList = fetchAlternatesMetadata(listOf(hash))
-            setViewingAlternate(metadataList.firstOrNull())
-        }
-    }
-
     fun setViewingAlternate(file: FileMetadata?) {
         _viewingAlternate.value = file
     }

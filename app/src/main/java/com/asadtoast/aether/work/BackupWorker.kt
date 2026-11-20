@@ -11,11 +11,16 @@ import com.asadtoast.aether.network.HydrusNetwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
 
-class BackupWorker(appContext: Context, workerParams: WorkerParameters) : CoroutineWorker(appContext, workerParams) {
+class BackupWorker(appContext: Context, workerParams: WorkerParameters) : CoroutineWorker(appContext, workerParams),
+    KoinComponent {
+
+    private val settingsManager: SettingsManager by inject()
+    private val backupManager: BackupManager by inject()
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val settingsManager = SettingsManager(applicationContext)
         val apiKey = settingsManager.apiKeyFlow.first()
         val serverIp = settingsManager.serverIpFlow.first()
         val port = settingsManager.serverPortFlow.first()
