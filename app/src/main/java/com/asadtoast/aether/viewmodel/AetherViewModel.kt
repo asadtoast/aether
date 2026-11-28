@@ -1147,6 +1147,21 @@ class AetherViewModel(
         _viewingAlternate.value = null
     }
 
+    // function to prevent accidental combination of multi-file uploads
+    suspend fun checkSequenceExists(namespace: String, title: String): Boolean {
+        val cleanNs = namespace.trim().removeSuffix(":").ifBlank { "comic" }
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return false
+
+        return try {
+            val result = hydrusRepository.searchFiles(tags = listOf("$cleanNs:$cleanTitle"))
+            val ids = result.getOrNull()?.file_ids ?: emptyList()
+            ids.isNotEmpty()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     // function to upload files via streaming to avoid OOM on large files
     fun uploadFiles(
         context: Context,
@@ -1201,6 +1216,8 @@ class AetherViewModel(
                 }
 
                 val uploadedHashes = mutableListOf<String>()
+                val forceRestoredHashes = mutableSetOf<String>()
+                val hashToPageNumber = mutableMapOf<String, Int>()
                 val tagDomain = settingsManager.tagDomainFlow.first().ifBlank { "my tags" }
                 val cleanSeqNs = sequenceNamespace.trim().removeSuffix(":").ifBlank { "comic" }
                 val cleanSeqTitle = sequenceTitle.trim()
@@ -1231,8 +1248,10 @@ class AetherViewModel(
                         var response = result.getOrNull()
                         var status = response?.status ?: 3 // default to failed if null
                         var fileHash = response?.hash
+                        var wasForceRestored = false
 
                         if (status == 3 && forceReupload && !fileHash.isNullOrBlank()) {
+                            wasForceRestored = true
                             hydrusRepository.restoreFile(hash = fileHash)
                             hydrusRepository.clearFileDeletionRecord(hash = fileHash)
                             val retryResult = hydrusRepository.addFile(requestBody)
@@ -1262,14 +1281,11 @@ class AetherViewModel(
 
                         if ((status == 1 || status == 2) && !fileHash.isNullOrBlank()) {
                             uploadedHashes.add(fileHash)
-
+                            if (wasForceRestored) {
+                                forceRestoredHashes.add(fileHash)
+                            }
                             if (isSequence) {
-                                hydrusRepository.addTags(
-                                    AddTagsRequest(
-                                        hashes = listOf(fileHash),
-                                        service_names_to_tags = mapOf(tagDomain to listOf("${pageNs}:${index + 1}"))
-                                    )
-                                )
+                                hashToPageNumber.putIfAbsent(fileHash, index + 1)
                             }
                         }
 
@@ -1290,7 +1306,53 @@ class AetherViewModel(
                     _uiState.update { it.copy(batchProgress = it.batchProgress + 1) }
                 }
 
-                if (uploadedHashes.isNotEmpty()) {
+                val distinctHashes = uploadedHashes.distinct()
+                if (distinctHashes.isNotEmpty()) {
+                    // Clean up historical tags for force-restored files, or old page tags for sequences
+                    if (forceRestoredHashes.isNotEmpty() || isSequence) {
+                        val pagePrefix = "${pageNs.lowercase()}:"
+                        distinctHashes.chunked(100).forEach { chunk ->
+                            val metaResult = hydrusRepository.getFileMetadataByHashes(chunk)
+                            val metadataList = metaResult.getOrNull()?.metadata ?: emptyList()
+
+                            for (meta in metadataList) {
+                                val hash = meta.hash ?: continue
+                                val isForceRestored = hash in forceRestoredHashes
+                                val targetServiceData = meta.tags?.values?.find { it.name.equals(tagDomain, ignoreCase = true) }
+                                val existingTags = targetServiceData?.display_tags?.get("0")?.distinct() ?: emptyList()
+
+                                val tagsToRemove = if (isForceRestored) {
+                                    existingTags
+                                } else if (isSequence) {
+                                    existingTags.filter { it.lowercase().startsWith(pagePrefix) }
+                                } else {
+                                    emptyList()
+                                }
+
+                                if (tagsToRemove.isNotEmpty()) {
+                                    val serviceName = targetServiceData?.name ?: tagDomain
+                                    hydrusRepository.addTags(
+                                        AddTagsRequest(
+                                            hashes = listOf(hash),
+                                            service_names_to_actions_to_tags = mapOf(serviceName to mapOf("1" to tagsToRemove))
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (isSequence) {
+                        for ((hash, pageNum) in hashToPageNumber) {
+                            hydrusRepository.addTags(
+                                AddTagsRequest(
+                                    hashes = listOf(hash),
+                                    service_names_to_tags = mapOf(tagDomain to listOf("${pageNs}:${pageNum}"))
+                                )
+                            )
+                        }
+                    }
+
                     val commonBatchTags = mutableListOf<String>()
                     commonBatchTags.addAll(translatedBatchTags)
                     if (isSequence && cleanSeqTitle.isNotEmpty()) {
@@ -1299,16 +1361,16 @@ class AetherViewModel(
                     if (commonBatchTags.isNotEmpty()) {
                         hydrusRepository.addTags(
                             AddTagsRequest(
-                                hashes = uploadedHashes,
+                                hashes = distinctHashes,
                                 service_names_to_tags = mapOf(tagDomain to commonBatchTags.distinct())
                             )
                         )
                     }
                 }
 
-                if (linkAsAlternates && uploadedHashes.size >= 2) {
-                    val hashA = uploadedHashes.first()
-                    val remainingHashes = uploadedHashes.drop(1)
+                if (linkAsAlternates && distinctHashes.size >= 2) {
+                    val hashA = distinctHashes.first()
+                    val remainingHashes = distinctHashes.drop(1)
                     val relationshipsList = remainingHashes.map { hashB ->
                         com.asadtoast.aether.data.FileRelationship(
                             hash_a = hashA,

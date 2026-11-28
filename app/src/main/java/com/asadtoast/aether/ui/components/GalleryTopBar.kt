@@ -62,6 +62,20 @@ fun GalleryTopBar(
         var uploadTagSuggestions by remember {
             mutableStateOf<List<com.asadtoast.aether.data.TagSuggestion>>(emptyList())
         }
+        var isTitleCollision by remember { mutableStateOf(false) }
+        var isCheckingCollision by remember { mutableStateOf(false) }
+
+        LaunchedEffect(isSequenceUpload, selectedSeqNamespace, sequenceTitle) {
+            if (isSequenceUpload && sequenceTitle.isNotBlank()) {
+                isCheckingCollision = true
+                kotlinx.coroutines.delay(400)
+                isTitleCollision = viewModel.checkSequenceExists(selectedSeqNamespace, sequenceTitle)
+                isCheckingCollision = false
+            } else {
+                isTitleCollision = false
+                isCheckingCollision = false
+            }
+        }
 
         LaunchedEffect(batchUploadTags.text, batchUploadTags.selection) {
             val query = com.asadtoast.aether.ui.theme.extractActiveTagQuery(batchUploadTags)
@@ -83,6 +97,8 @@ fun GalleryTopBar(
             isSequenceUpload = false
             sequenceTitle = ""
             linkAsAlternates = false
+            isTitleCollision = false
+            isCheckingCollision = false
         }
 
         AlertDialog(
@@ -155,7 +171,7 @@ fun GalleryTopBar(
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.Top
                             ) {
                                 Box(modifier = Modifier.weight(0.42f)) {
                                     OutlinedTextField(
@@ -192,6 +208,10 @@ fun GalleryTopBar(
                                     label = { Text("Title / Group") },
                                     placeholder = { Text("Optional") },
                                     singleLine = true,
+                                    isError = isTitleCollision,
+                                    supportingText = if (isTitleCollision) {
+                                        { Text("Already exists in ${selectedSeqNamespace.trim().removeSuffix(":")}") }
+                                    } else null,
                                     keyboardOptions = privacyKeyboardOptions,
                                     modifier = Modifier.weight(0.58f)
                                 )
@@ -226,7 +246,7 @@ fun GalleryTopBar(
                         }
                         resetUploadDialog()
                     },
-                    enabled = selectedUris.isNotEmpty()
+                    enabled = selectedUris.isNotEmpty() && (!isSequenceUpload || (!isTitleCollision && !isCheckingCollision))
                 ) {
                     Text("Upload")
                 }
